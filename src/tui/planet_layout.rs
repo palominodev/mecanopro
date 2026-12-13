@@ -13,7 +13,7 @@ use ratatui::layout::{Position, Rect};
 /// (80 * 62% map-body split ≈ 50 >= 46), where the fixed-step band shows
 /// ~3 planet cards.
 pub const MIN_FULL_WIDTH: u16 = 46;
-/// Height (in rows) of the ship sprite ([`crate::tui::ascii::AsciiArt::SHIP_FRAMES`]
+/// Height (in rows) of the ship sprite ([`crate::tui::ship_sprite::SHIP_HEIGHT`]
 /// is 3 rows tall); the horizontal band reserves exactly this many top rows
 /// as the ship's flight lane.
 pub const SHIP_GUTTER_HEIGHT: u16 = 3;

@@ -75,7 +75,7 @@ pub fn render_map_card(
 /// keeps the cell's background. A missing upper subpixel (top limb)
 /// flips to the lower half block `▄` so the upper half stays
 /// background instead of taking the terminal's default foreground.
-fn paint_half_block(cell: &mut Cell, half: &HalfBlockCell) {
+pub(crate) fn paint_half_block(cell: &mut Cell, half: &HalfBlockCell) {
     match (half.upper, half.lower) {
         (None, None) => {}
         (Some(upper), lower) => {

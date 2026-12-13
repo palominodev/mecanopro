@@ -46,7 +46,7 @@ frame 0 = 4 columns, frame 1 = 3 columns, colors fading from (255,160,50)
 next to the ship to (120,50,30) at the far end.
 
 ## Tasks
-- [ ] T1 (S1-S4, S6 data side): pure sprite module `src/tui/ship_sprite.rs`
+- [x] T1 (S1-S4, S6 data side, commit beb721f): pure sprite module `src/tui/ship_sprite.rs`
   (pixel map, tones, mirroring, plume, half-block cell output) and `Facing` in
   `ShipAnimation`. Tests first. Route: delegated writer.
 - [ ] T2 (S1-S6): `render_ship_sprite` paints the new cells; remove
@@ -61,6 +61,11 @@ next to the ship to (120,50,30) at the far end.
   planetas (recomendado)"; silueta = "Vista lateral, mira hacia donde viaja"
   ("La llama queda detrás y reemplaza la estela actual."); tamaño = "Más
   ancha, misma altura (recomendado)".
+- L4 (T1 done, beb721f): delegated writer. `src/tui/ship_sprite.rs`
+  (`ship_cells`, `plume_cells`, 4 tests) and `Facing` in `ShipAnimation`
+  (2 tests). RED 5 failed -> GREEN 7 passed; `cargo test` 327 lib passed,
+  clippy `-D warnings` and `fmt --check` green. `HalfBlockCell` already had
+  the needed derives.
 - L3 (exploration): current ship is `AsciiArt::SHIP_FRAMES` (7x3, `Theme::ACCENT`
   text spans) drawn by `render_ship_sprite` (`src/tui/ui.rs:501`); planets use
   `HalfBlockCell { upper, lower: Option<Rgb> }` (`src/tui/planets/halfblock.rs:40`)

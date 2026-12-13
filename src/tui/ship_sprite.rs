@@ -24,7 +24,7 @@ const HULL_SHADOW: Rgb = Rgb {
     g: 118,
     b: 134,
 };
-const COCKPIT: Rgb = Rgb {
+pub(crate) const COCKPIT: Rgb = Rgb {
     r: 90,
     g: 200,
     b: 255,
@@ -52,7 +52,7 @@ const FLAME: [Rgb; 2] = [
         b: 90,
     },
 ];
-const PLUME_NEAR: Rgb = Rgb {
+pub(crate) const PLUME_NEAR: Rgb = Rgb {
     r: 255,
     g: 160,
     b: 50,
