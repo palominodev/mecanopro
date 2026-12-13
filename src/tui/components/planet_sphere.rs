@@ -3,21 +3,24 @@
 //!
 //! Map cards (D8 stacked anatomy: the top lane of each Full-mode planet
 //! card) render the shaded disc straight into the buffer: no `Paragraph`,
-//! no `Vec<Line>`, zero heap allocation on the render path, truecolor
-//! `Color::Rgb` only. Palette values are converted to terminal colors
-//! here and nowhere else — this module is the only place planet math
-//! meets ratatui. The observatory mode (a later slice) shares this file.
+//! no `Vec<Line>`, truecolor `Color::Rgb` only. Each disc cell is a
+//! half block (`▀`): the foreground paints the upper subpixel and the
+//! background the lower one, so a disc gets two shaded rows per terminal
+//! row. Palette values are converted to terminal colors here and nowhere
+//! else — this module is the only place planet math meets ratatui. The
+//! observatory mode shares this file.
 
 use std::time::Duration;
 
 use crate::core::model::PlanetStatus;
 use crate::tui::planets::{
-    CELL_ASPECT, PLANET_CONFIGS, RAMP, Rgb, ShadedCell, disc_cols, rotation_phase, shade_disc,
+    CELL_ASPECT, HalfBlockCell, PLANET_CONFIGS, Rgb, disc_cols, rotation_phase,
+    shade_disc_halfblock,
 };
 use crate::tui::theme::Theme;
 
 use ratatui::Frame;
-use ratatui::buffer::Buffer;
+use ratatui::buffer::{Buffer, Cell};
 use ratatui::layout::{Position, Rect};
 use ratatui::style::Color;
 
@@ -28,15 +31,6 @@ use ratatui::style::Color;
 /// a tall ellipse (terminal cells are ~2x taller than wide).
 const MAP_CARD_DISC_ROWS: u16 = 7;
 
-/// Stack backing for one map-card disc (`rows * disc_cols(rows)` cells)
-/// — the render path allocates nothing on the heap.
-const MAP_CARD_CELLS: usize = MAP_CARD_DISC_ROWS as usize * disc_cols(MAP_CARD_DISC_ROWS) as usize;
-
-/// Minimum ramp step painted in the palette's primary (day) tone; dimmer
-/// steps take the secondary (night) tone, so day glyphs always outshine
-/// night glyphs and the night floor keeps unlit cells dark.
-const DAY_STEP_MIN: u8 = 2;
-
 /// Renders the planet of tier `tier_idx` (indexed like `PLANET_CONFIGS`)
 /// as a map-card disc inside `lane`, lit for `status` and rotated by
 /// elapsed mission time `t`; `reduced_motion` (D10) freezes the sphere at
@@ -44,8 +38,7 @@ const DAY_STEP_MIN: u8 = 2;
 ///
 /// Panic-free by contract: every write goes through `cell_mut`, so
 /// clipped or degenerate lanes simply paint less. Unknown tier indices
-/// render nothing. Zero heap allocation: the shaded cells live on the
-/// stack and the buffer is written in place.
+/// render nothing. Cells fully off the disc are left untouched.
 pub fn render_map_card(
     buf: &mut Buffer,
     lane: Rect,
@@ -59,31 +52,40 @@ pub fn render_map_card(
     };
     let rows = lane.height.min(MAP_CARD_DISC_ROWS);
     let cols = disc_cols(rows).min(lane.width);
-    let mut cells = [ShadedCell::BLANK; MAP_CARD_CELLS];
     let phase = rotation_phase(t, cfg.rotation_period, reduced_motion);
-    shade_disc(cfg, status, phase, cols, rows, &mut cells);
-
-    // The palette -> terminal-color bridge (`tone` below) is the only
-    // place pure `planets::palette` values become ratatui colors.
-    let palette = cfg.palette;
-    let day = tone(palette.primary);
-    let night = tone(palette.secondary);
+    let disc = shade_disc_halfblock(cfg, status, phase, cols, rows);
 
     let offset_x = (lane.width - cols) / 2;
     let offset_y = (lane.height - rows) / 2;
     for row in 0..rows {
         for col in 0..cols {
-            let Some(step) = cells[row as usize * cols as usize + col as usize].step else {
-                continue;
-            };
             let x = lane.x + offset_x + col;
             let y = lane.y + offset_y + row;
             // `cell_mut` is None outside the buffer: the clip guard and
             // the direct write in one panic-free step.
             if let Some(cell) = buf.cell_mut(Position::new(x, y)) {
-                cell.set_char(RAMP[step as usize])
-                    .set_fg(if step >= DAY_STEP_MIN { day } else { night });
+                paint_half_block(cell, disc.cell(col, row));
             }
+        }
+    }
+}
+
+/// Paints one half-block disc cell. A cell fully off the disc is left
+/// untouched so the background shows through; a missing lower subpixel
+/// keeps the cell's background. A missing upper subpixel (top limb)
+/// flips to the lower half block `▄` so the upper half stays
+/// background instead of taking the terminal's default foreground.
+fn paint_half_block(cell: &mut Cell, half: &HalfBlockCell) {
+    match (half.upper, half.lower) {
+        (None, None) => {}
+        (Some(upper), lower) => {
+            cell.set_char('▀').set_fg(tone(upper));
+            if let Some(lower) = lower {
+                cell.set_bg(tone(lower));
+            }
+        }
+        (None, Some(lower)) => {
+            cell.set_char('▄').set_fg(tone(lower));
         }
     }
 }
@@ -103,11 +105,6 @@ const MOON_PERIOD: Duration = Duration::from_millis(12_000);
 /// count via [`disc_cols`] (terminal cells are ~2x taller than wide).
 const OBS_DISC_MIN: u16 = 9;
 const OBS_DISC_MAX: u16 = 21;
-
-/// Stack backing for the largest observatory disc (`OBS_DISC_MAX *
-/// disc_cols(OBS_DISC_MAX)` cells) — the render path allocates nothing
-/// on the heap.
-const OBS_DISC_CELLS: usize = OBS_DISC_MAX as usize * disc_cols(OBS_DISC_MAX) as usize;
 
 /// Ring band geometry in horizontal cell units beyond the disc's
 /// horizontal radius `Rx`: the band spans `+-(Rx + RING_SPAN *
@@ -147,9 +144,9 @@ const TRACE_SAMPLES: usize = 24;
 /// the ring band spans `+-(Rx + 4*CELL_ASPECT)` columns around the
 /// equator with a Cassini division gap, its west arc passing in front of
 /// the disc and its east arc behind it; the moon orbits outside the disc
-/// on a squashed ellipse, occluded on the far side. Zero heap allocation
-/// — every glyph is a direct buffer write, clipped to `area`, so
-/// degenerate sizes never panic.
+/// on a squashed ellipse, occluded on the far side. Every glyph is a
+/// direct buffer write, clipped to `area`, so degenerate sizes never
+/// panic.
 pub fn render_observatory(
     f: &mut Frame,
     area: Rect,
@@ -211,37 +208,18 @@ pub fn render_observatory(
         );
     }
 
-    // 2. The shaded disc. Rim glow stays on limb cells only: the
-    //    observatory paints rim cells in the day tone even when their
-    //    ramp step is deep in the night floor, so the silhouette edge
-    //    always glows.
-    let mut cells = [ShadedCell::BLANK; OBS_DISC_CELLS];
+    // 2. The shaded half-block disc (rim glow is baked into the limb
+    //    subpixel colors by the shading pipeline).
     let phase = rotation_phase(t, cfg.rotation_period, reduced_motion);
-    shade_disc(cfg, status, phase, cols, rows, &mut cells);
+    let disc = shade_disc_halfblock(cfg, status, phase, cols, rows);
 
-    let day = tone(cfg.palette.primary);
-    let night = tone(cfg.palette.secondary);
     let top_x = cx - radius_x as i32;
     let top_y = cy - radius_y as i32;
-    for row in 0..rows as i32 {
-        for col in 0..cols as i32 {
-            let cell = cells[row as usize * cols as usize + col as usize];
-            let Some(step) = cell.step else {
-                continue;
-            };
-            let color = if cell.rim || step >= DAY_STEP_MIN {
-                day
-            } else {
-                night
-            };
-            paint(
-                buf,
-                canvas,
-                top_x + col,
-                top_y + row,
-                RAMP[step as usize],
-                color,
-            );
+    for row in 0..rows {
+        for col in 0..cols {
+            if let Some(cell) = clipped_cell(buf, canvas, top_x + col as i32, top_y + row as i32) {
+                paint_half_block(cell, disc.cell(col, row));
+            }
         }
     }
 
@@ -404,23 +382,29 @@ fn write_u64(buf: &mut Buffer, area: Rect, x: i32, y: i32, value: u64, color: Co
 /// Buffer write clipped to `area`: the clip guard and the direct write
 /// in one panic-free step (negative offsets simply drop).
 fn paint(buf: &mut Buffer, area: Rect, x: i32, y: i32, glyph: char, color: Color) {
+    if let Some(cell) = clipped_cell(buf, area, x, y) {
+        cell.set_char(glyph).set_fg(color);
+    }
+}
+
+/// The buffer cell at (`x`, `y`) when it lies inside `area` (and the
+/// buffer); `None` otherwise, so callers write panic-free.
+fn clipped_cell(buf: &mut Buffer, area: Rect, x: i32, y: i32) -> Option<&mut Cell> {
     if x < area.x as i32 || y < area.y as i32 {
-        return;
+        return None;
     }
     let (ux, uy) = (x as u16, y as u16);
     if ux - area.x >= area.width || uy - area.y >= area.height {
-        return;
+        return None;
     }
-    if let Some(cell) = buf.cell_mut(Position::new(ux, uy)) {
-        cell.set_char(glyph).set_fg(color);
-    }
+    buf.cell_mut(Position::new(ux, uy))
 }
 
 #[cfg(test)]
 mod tests {
     use super::{MOON_PERIOD, render_map_card, render_observatory};
     use crate::core::model::PlanetStatus;
-    use crate::tui::planets::{RAMP, TIER_PALETTES, disc_cols};
+    use crate::tui::planets::disc_cols;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::buffer::Buffer;
@@ -428,8 +412,41 @@ mod tests {
     use ratatui::style::Color;
     use std::time::Duration;
 
-    /// A painted lane cell: buffer position, ramp glyph, fg color.
-    type Painted = (u16, u16, char, Color);
+    /// A painted lane cell: buffer position, glyph, fg color, bg color.
+    type Painted = (u16, u16, char, Color, Color);
+
+    /// Whether `glyph` is one of the half-block disc glyphs.
+    fn is_half_block(glyph: char) -> bool {
+        glyph == '▀' || glyph == '▄'
+    }
+
+    /// Asserts a painted disc cell is a half block whose painted halves
+    /// are truecolor: `▀` carries the upper subpixel in fg (and the lower
+    /// one in bg, or leaves bg untouched past the limb); `▄` carries the
+    /// lower subpixel in fg when the upper one is off the disc.
+    fn assert_half_block_cell(&(x, y, glyph, fg, bg): &Painted) {
+        assert!(
+            is_half_block(glyph),
+            "glyph {glyph:?} at ({x},{y}) must be a half block"
+        );
+        assert!(
+            matches!(fg, Color::Rgb(..)),
+            "({x},{y}) fg must be truecolor, got {fg:?}"
+        );
+        assert!(
+            matches!(bg, Color::Rgb(..) | Color::Reset),
+            "({x},{y}) bg must be truecolor or untouched, got {bg:?}"
+        );
+    }
+
+    /// Perceived brightness of a truecolor value (channel sum); 0 for
+    /// non-truecolor (untouched) colors.
+    fn brightness(color: Color) -> u32 {
+        match color {
+            Color::Rgb(r, g, b) => r as u32 + g as u32 + b as u32,
+            _ => 0,
+        }
+    }
 
     /// Renders one map card into a fresh `TestBackend` buffer.
     fn draw_map_card(
@@ -457,14 +474,15 @@ mod tests {
                 let cell = buf.cell(Position::new(x, y)).unwrap();
                 if cell.symbol() != " " && rect_contains(lane, x, y) {
                     let glyph = cell.symbol().chars().next().unwrap_or(' ');
-                    painted.push((x, y, glyph, cell.fg));
+                    painted.push((x, y, glyph, cell.fg, cell.bg));
                 }
             }
         }
         painted
     }
 
-    /// Every buffer cell outside `lane` must still be blank.
+    /// Every buffer cell outside `lane` must still be untouched (blank
+    /// symbol, default colors).
     fn assert_outside_lane_blank(buf: &Buffer, lane: Rect) {
         for y in 0..buf.area.height {
             for x in 0..buf.area.width {
@@ -473,9 +491,9 @@ mod tests {
                 }
                 let cell = buf.cell(Position::new(x, y)).unwrap();
                 assert_eq!(
-                    cell.symbol(),
-                    " ",
-                    "cell ({x},{y}) outside the lane must stay blank"
+                    cell,
+                    &ratatui::buffer::Cell::default(),
+                    "cell ({x},{y}) outside the lane must stay untouched"
                 );
             }
         }
@@ -486,7 +504,7 @@ mod tests {
     }
 
     #[test]
-    fn map_card_paints_only_ramp_glyphs_inside_the_lane() {
+    fn map_card_paints_only_half_blocks_inside_the_lane() {
         let lane = Rect::new(2, 1, 12, 7);
         let buf = draw_map_card(
             40,
@@ -503,12 +521,23 @@ mod tests {
             !painted.is_empty(),
             "the disc must paint at least one lane cell"
         );
-        for &(x, y, glyph, _) in &painted {
-            assert!(
-                RAMP.contains(&glyph),
-                "glyph {glyph:?} at ({x},{y}) must be a ramp step"
-            );
+        for cell in &painted {
+            assert_half_block_cell(cell);
         }
+        // Interior cells carry both subpixels: `▀` with truecolor fg AND bg.
+        assert!(
+            painted
+                .iter()
+                .any(|&(_, _, g, _, bg)| g == '▀' && matches!(bg, Color::Rgb(..))),
+            "the disc interior must paint ▀ with a truecolor lower subpixel"
+        );
+        // Lane cells off the disc (the corners) stay untouched (S3).
+        let corner = buf.cell(Position::new(lane.x, lane.y)).unwrap();
+        assert_eq!(
+            corner,
+            &ratatui::buffer::Cell::default(),
+            "off-disc lane corner must stay transparent"
+        );
         assert_outside_lane_blank(&buf, lane);
     }
 
@@ -532,11 +561,8 @@ mod tests {
             !painted.is_empty(),
             "the visible slice of a clipped card must still paint"
         );
-        for &(x, y, glyph, _) in &painted {
-            assert!(
-                RAMP.contains(&glyph),
-                "glyph {glyph:?} at ({x},{y}) must be a ramp step"
-            );
+        for cell in &painted {
+            assert_half_block_cell(cell);
         }
         assert_outside_lane_blank(&buf, lane);
     }
@@ -556,15 +582,7 @@ mod tests {
 
         let painted = lane_painted(&buf, lane);
         assert_eq!(painted.len(), 1, "the 1x1 disc is its own center cell");
-        let &(_, _, glyph, color) = &painted[0];
-        assert!(
-            RAMP.contains(&glyph),
-            "1x1 disc center paints a ramp glyph, got {glyph:?}"
-        );
-        assert!(
-            matches!(color, Color::Rgb(..)),
-            "truecolor-only fg, got {color:?}"
-        );
+        assert_half_block_cell(&painted[0]);
     }
 
     #[test]
@@ -635,7 +653,7 @@ mod tests {
     fn map_card_tiers_paint_pairwise_distinct_rgb_sets() {
         let lane = Rect::new(0, 0, 12, 7);
         let mut sets: Vec<Vec<Color>> = Vec::new();
-        for (tier, palette) in TIER_PALETTES.iter().enumerate() {
+        for tier in 0..crate::tui::planets::PLANET_CONFIGS.len() {
             let buf = draw_map_card(
                 20,
                 9,
@@ -648,28 +666,23 @@ mod tests {
             let painted = lane_painted(&buf, lane);
             assert!(!painted.is_empty(), "tier {tier} must paint its lane");
 
-            // Exactly the palette's two truecolor tones: day and night.
-            let day = Color::Rgb(palette.primary.r, palette.primary.g, palette.primary.b);
-            let night = Color::Rgb(
-                palette.secondary.r,
-                palette.secondary.g,
-                palette.secondary.b,
-            );
+            // Continuous shading: many distinct truecolor subpixel tones,
+            // not a quantized handful (S2).
             let mut colors: Vec<Color> = Vec::new();
-            for &(_, _, _, color) in &painted {
-                assert!(
-                    matches!(color, Color::Rgb(..)),
-                    "tier {tier} painted non-truecolor fg {color:?}"
-                );
-                if !colors.contains(&color) {
-                    colors.push(color);
+            for cell in &painted {
+                assert_half_block_cell(cell);
+                for color in [cell.3, cell.4] {
+                    if matches!(color, Color::Rgb(..)) && !colors.contains(&color) {
+                        colors.push(color);
+                    }
                 }
             }
-            assert_eq!(colors.len(), 2, "tier {tier} must use both palette tones");
             assert!(
-                colors.contains(&day) && colors.contains(&night),
-                "tier {tier} painted {colors:?}, expected day {day:?} and night {night:?}"
+                colors.len() > 5,
+                "tier {tier} must shade a gradient, got {} tones",
+                colors.len()
             );
+            colors.sort_by_key(|c| format!("{c:?}"));
             sets.push(colors);
         }
 
@@ -687,48 +700,35 @@ mod tests {
     }
 
     #[test]
-    fn map_card_conquered_day_glyphs_outshine_night() {
+    fn map_card_conquered_lit_side_outshines_the_shadowed_side() {
+        // The Conquered sun sits at azimuth 135° (screen lower-right), so
+        // the right half of the disc is lit and the left half shadowed.
         let lane = Rect::new(0, 0, 12, 7);
-        let tier = 0;
         let buf = draw_map_card(
             20,
             9,
             lane,
-            tier,
+            0,
             PlanetStatus::Conquered,
             Duration::ZERO,
             true,
         );
 
-        let palette = TIER_PALETTES[tier];
-        let day = Color::Rgb(palette.primary.r, palette.primary.g, palette.primary.b);
-        let night = Color::Rgb(
-            palette.secondary.r,
-            palette.secondary.g,
-            palette.secondary.b,
-        );
-        let mut day_steps: Vec<usize> = Vec::new();
-        let mut night_steps: Vec<usize> = Vec::new();
-        for &(_, _, glyph, color) in &lane_painted(&buf, lane) {
-            let step = RAMP
-                .iter()
-                .position(|ramp| *ramp == glyph)
-                .expect("painted glyphs are ramp steps");
-            if color == day {
-                day_steps.push(step);
-            } else if color == night {
-                night_steps.push(step);
-            } else {
-                panic!("unexpected fg {color:?} on a Conquered card");
+        let painted = lane_painted(&buf, lane);
+        let center_x = painted.iter().map(|p| p.0 as u32).sum::<u32>() / painted.len() as u32;
+        let mut lit = 0u32;
+        let mut shadowed = 0u32;
+        for &(x, _, _, fg, bg) in &painted {
+            let cell_brightness = brightness(fg) + brightness(bg);
+            if (x as u32) > center_x {
+                lit += cell_brightness;
+            } else if (x as u32) < center_x {
+                shadowed += cell_brightness;
             }
         }
         assert!(
-            !day_steps.is_empty() && !night_steps.is_empty(),
-            "Conquered shows both a lit and a shadowed hemisphere"
-        );
-        assert!(
-            night_steps.iter().max().unwrap() < day_steps.iter().min().unwrap(),
-            "every day glyph must outshine every night glyph (day {day_steps:?} vs night {night_steps:?})"
+            lit > shadowed,
+            "the sun-facing half must outshine the shadowed half ({lit} vs {shadowed})"
         );
     }
 
@@ -763,14 +763,14 @@ mod tests {
             "passing the tier's last lesson must relight its card (InProgress -> Conquered)"
         );
 
-        let brightness = |painted: &Vec<Painted>| -> usize {
+        let total = |painted: &Vec<Painted>| -> u32 {
             painted
                 .iter()
-                .map(|&(_, _, glyph, _)| RAMP.iter().position(|r| *r == glyph).unwrap())
+                .map(|&(_, _, _, fg, bg)| brightness(fg) + brightness(bg))
                 .sum()
         };
         assert!(
-            brightness(&b) > brightness(&a),
+            total(&b) > total(&a),
             "Conquered lighting must be brighter than InProgress"
         );
     }
@@ -835,23 +835,20 @@ mod tests {
     }
 
     /// Inclusive bounding box `(min_x, min_y, max_x, max_y)` of the disc:
-    /// the canvas cells painted in the tier palette's two truecolor tones
-    /// (every other observatory element uses a Theme chrome color).
-    fn disc_bbox(buf: &Buffer, canvas: Rect, tier: usize) -> (u16, u16, u16, u16) {
-        let palette = TIER_PALETTES[tier];
-        let day = Color::Rgb(palette.primary.r, palette.primary.g, palette.primary.b);
-        let night = Color::Rgb(
-            palette.secondary.r,
-            palette.secondary.g,
-            palette.secondary.b,
-        );
+    /// the canvas cells painted as half blocks (every other observatory
+    /// element uses its own chrome glyph).
+    fn disc_bbox(buf: &Buffer, canvas: Rect) -> (u16, u16, u16, u16) {
         let mut bbox: Option<(u16, u16, u16, u16)> = None;
         for y in canvas.y..canvas.y + canvas.height {
             for x in canvas.x..canvas.x + canvas.width {
                 let Some(cell) = buf.cell(Position::new(x, y)) else {
                     continue;
                 };
-                if cell.fg == day || cell.fg == night {
+                if cell.symbol() == "▀" || cell.symbol() == "▄" {
+                    assert!(
+                        matches!(cell.fg, Color::Rgb(..)),
+                        "disc cell ({x},{y}) fg must be truecolor"
+                    );
                     bbox = Some(match bbox {
                         Some((x0, y0, x1, y1)) => (x0.min(x), y0.min(y), x1.max(x), y1.max(y)),
                         None => (x, y, x, y),
@@ -859,7 +856,7 @@ mod tests {
                 }
             }
         }
-        bbox.expect("the observatory disc must paint palette-colored cells")
+        bbox.expect("the observatory disc must paint half-block cells")
     }
 
     #[test]
@@ -889,10 +886,10 @@ mod tests {
             "the moon must paint at least one cell"
         );
 
-        // The disc itself paints palette-colored ramp cells within the
+        // The disc itself paints truecolor half-block cells within the
         // design ceiling: at most `disc_cols(OBS_DISC_MAX)` columns wide
         // and `OBS_DISC_MAX` rows tall.
-        let (x0, y0, x1, y1) = disc_bbox(&buf, canvas, 0);
+        let (x0, y0, x1, y1) = disc_bbox(&buf, canvas);
         assert!(
             x1 - x0 < disc_cols(21) && y1 - y0 < 21,
             "disc bbox ({x0},{y0})..({x1},{y1}) must respect the design ceiling"
@@ -989,7 +986,7 @@ mod tests {
 
         // Both sampled positions stay outside the disc silhouette.
         for (buf, moon) in [(&east, moon_east[0]), (&west, moon_west[0])] {
-            let (x0, y0, x1, y1) = disc_bbox(buf, canvas, 0);
+            let (x0, y0, x1, y1) = disc_bbox(buf, canvas);
             let (mx, my) = moon;
             assert!(
                 mx < x0 || mx > x1 || my < y0 || my > y1,
@@ -1030,7 +1027,7 @@ mod tests {
 
         let front = glyph_positions(&near, canvas, '☾');
         assert_eq!(front.len(), 1, "the near-side moon must draw in front");
-        let (x0, y0, x1, y1) = disc_bbox(&near, canvas, 0);
+        let (x0, y0, x1, y1) = disc_bbox(&near, canvas);
         let (mx, my) = front[0];
         assert!(
             mx >= x0 && mx <= x1 && my >= y0 && my <= y1,
@@ -1076,7 +1073,7 @@ mod tests {
             rect_symbols(&first, hud).contains("OBSERVATORIO"),
             "the frozen frame still paints the HUD"
         );
-        let _ = disc_bbox(&first, canvas, 0); // panics without disc cells
+        let _ = disc_bbox(&first, canvas); // panics without disc cells
     }
 
     #[test]
@@ -1161,7 +1158,7 @@ mod tests {
                 Duration::ZERO,
                 true,
             );
-            let (x0, y0, x1, y1) = disc_bbox(&buf, canvas, 0);
+            let (x0, y0, x1, y1) = disc_bbox(&buf, canvas);
             let expected_cols = disc_cols(expected_rows);
             assert_eq!(
                 y1 - y0 + 1,
@@ -1244,7 +1241,7 @@ mod tests {
             true,
         );
 
-        let (x0, y0, x1, y1) = disc_bbox(&buf, canvas, 0);
+        let (x0, y0, x1, y1) = disc_bbox(&buf, canvas);
         let (cols_span, rows_span) = (x1 - x0 + 1, y1 - y0 + 1);
         assert!(
             cols_span > rows_span,

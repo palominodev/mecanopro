@@ -42,6 +42,31 @@ pub const TIER_PALETTES: [Palette; 7] = [
     palette(rgb(232, 42, 182), rgb(255, 196, 56)), // 7 MAESTRÍA magenta/gold
 ];
 
+/// Brightness kept on a planet's unlit side: dark but still tinted.
+const NIGHT_BRIGHTNESS: f32 = 0.15;
+
+/// Linear blend from `a` (`t = 0`) to `b` (`t = 1`); `t` is clamped to
+/// `[0, 1]` and each channel rounds to the nearest integer.
+pub fn lerp(a: Rgb, b: Rgb, t: f32) -> Rgb {
+    let t = t.clamp(0.0, 1.0);
+    let channel = |from: u8, to: u8| (from as f32 + (to as f32 - from as f32) * t).round() as u8;
+    Rgb {
+        r: channel(a.r, b.r),
+        g: channel(a.g, b.g),
+        b: channel(a.b, b.b),
+    }
+}
+
+/// Night tone of `base`: the same hue scaled to 15% brightness.
+pub fn night(base: Rgb) -> Rgb {
+    let channel = |value: u8| (value as f32 * NIGHT_BRIGHTNESS).round() as u8;
+    Rgb {
+        r: channel(base.r),
+        g: channel(base.g),
+        b: channel(base.b),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Palette, TIER_PALETTES};
