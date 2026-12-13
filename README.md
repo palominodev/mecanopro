@@ -1,129 +1,48 @@
+Español | [English](README.en.md)
+
 # MecanoPro
 
-> High-performance terminal (TUI) touch typing tutor in Rust, tailored for the Spanish keyboard layout and orthography, with a mastery target of **150 WPM (750 CPM) at $\ge 96\%$ accuracy**.
+[![CI](https://github.com/palominodev/mecanopro/actions/workflows/ci.yml/badge.svg)](https://github.com/palominodev/mecanopro/actions/workflows/ci.yml)
+[![Última versión](https://img.shields.io/github/v/release/palominodev/mecanopro)](https://github.com/palominodev/mecanopro/releases/latest)
+[![Licencia: MIT](https://img.shields.io/badge/licencia-MIT-blue.svg)](LICENSE)
+[![Rust 1.87+](https://img.shields.io/badge/rust-1.87%2B-orange.svg)](https://www.rust-lang.org)
 
-## Overview
+> **Mecanografía en español de verdad, directo en tu terminal.**
+> Un tutor de mecanografía para la terminal (TUI), escrito en Rust, sin distracciones y 100 % local, pensado para quienes programan y viven en la terminal en español. Practica con `ñ`, tildes con tecla muerta (`á é í ó ú`), diéresis (`ü`) y signos de apertura (`¿ ¡`). Solo avanzas con **≥ 96 % de precisión**, a lo largo de 7 niveles planetarios hasta **150 WPM (750 CPM)**: el *Hiperespacio*.
 
-MecanoPro is a lightweight, distraction-free **Terminal User Interface (TUI)** built in Rust. It is engineered specifically around the phonotactics, orthography, and keyboard ergonomics of the Spanish language (dead keys/tildes `á é í ó ú`, diaeresis `ü`, `ñ`, inverted punctuation `¿ ¡`, and high-frequency Spanish bigrams/trigrams).
+<!-- TODO(promo-step-2): add demo GIF / screenshots here -->
 
----
+## Instalación rápida (sin Rust)
 
-## The Golden Rule of Touch Typing
-
-> **Accuracy & Consistency > Raw Speed**
-> 
-> Typing speed is a natural byproduct of motor accuracy and rhythm. Typing fast with frequent mistakes collapses net typing speed due to backspacing and disrupts neuromuscular patterning. MecanoPro enforces a strict **$\ge 96\%$ accuracy gate** before unlocking subsequent tiers.
-
----
-
-## Progressive Difficulty & Curriculum (150 WPM / 750 CPM Target)
-
-| Tier | Target CPM | Target WPM | Focus & Unlocking Criteria |
-| :--- | :--- | :--- | :--- |
-| **Tier 1: Foundation** | 50 CPM | 10 WPM | Home row basics (`asdf`, `jklñ`). Strict "no looking at keyboard" discipline. $\ge 96\%$ accuracy. |
-| **Tier 2: Full Alphabet & Reach** | 100 CPM | 20 WPM | Full alphabet reaches (`q`, `w`, `e`, `r`, `t`, `y`, `u`, `i`, `o`, `p`, `z`, `x`, `c`, `v`, `b`, `n`, `m`). $\ge 96\%$ accuracy. |
-| **Tier 3: Spanish Orthography** | 175 CPM | 35 WPM | Dead keys & accents (`´` + vowel), `ñ`, `ü`, punctuation (`¿?`, `¡!`, `;`, `:`), digraphs (`ch`, `ll`, `rr`). $\ge 96\%$ accuracy. |
-| **Tier 4: Numbers & Code Symbols** | 275 CPM | 55 WPM | Top number row (1-0), arithmetic operators (`+ - * / = < > %`), syntax delimiters (`{ } [ ] ( ) _ & \| $ # @`). $\ge 96\%$ accuracy. |
-| **Tier 5: Speed & Cadence** | 400 CPM | 80 WPM | High-frequency Spanish n-grams, top common words, continuous rhythmic bursts without pauses. $\ge 96\%$ accuracy. |
-| **Tier 6: Advanced Fluency & Endurance** | 550 CPM | 110 WPM | Literary prose (Gabriel García Márquez, Jorge Luis Borges), dense philosophical essays, sustained typing endurance. $\ge 96\%$ accuracy. |
-| **Tier 7: Grand Master (Hiperespacio)** | **750 CPM** | **150 WPM** | Elite competitive typing speed, classical literature (*Don Quijote*, *Rayuela*), final Grand Master certification at $\ge 96\%$ accuracy. |
-
----
-
-## Core Pillars & Features
-
-### 1. Terminal UI Experience (Ratatui + Crossterm)
-- Ultra-low latency, zero-lag keystroke feedback.
-- Real-time CPM/WPM gauges and live accuracy monitors.
-- Interactive keyboard map visualizer rendered directly with Unicode/ANSI blocks.
-- 100% keyboard-driven workflow with vim-friendly and intuitive keybindings.
-
-### 2. Analytics & Diagnostics Engine
-- **Speed**: CPM (Characters Per Minute) and WPM, live during a session and in the end-of-session summary.
-- **Precision**: Accuracy percentage and consistency index (standard deviation of keystroke latency).
-- **Diagnostics**:
-  - Per-key attempt/error/latency statistics, surfaced as a weak-key table.
-  - Adaptive drills that review the words you fail most (with real-word fallback while there is no word history yet), fed by typing.
-
-### 3. Persistence (XDG Standard)
-- Stored locally at `$XDG_DATA_HOME/mecanopro/progress.json` (or `~/.local/share/mecanopro/`).
-- Versioned schema with forward migration; a corrupt file is quarantined, never overwritten.
-- Track tier unlocks, personal bests, and weak keys and words over time.
-- Per-session history — typing and drills — with older sessions rolled up into daily aggregates so the file stays bounded.
-
----
-
-## Architecture
-
-Clean/Hexagonal Architecture separating pure domain logic from terminal rendering:
-
-```
-src/
-├── core/                  # Pure Rust domain (Zero crossterm/ratatui dependency)
-│   ├── engine.rs          # Typing session state machine & keystroke evaluator
-│   ├── metrics.rs         # CPM, WPM, accuracy, consistency, and progression gate
-│   ├── curriculum.rs      # Tiers, lessons, word pools, and adaptive text generators
-│   └── model.rs           # Core domain types (KeyStroke, Session, Metrics)
-│
-├── tui/                   # Presentation & Terminal I/O layer
-│   ├── app.rs             # Application state coordinator & event loop
-│   ├── event.rs           # Terminal input event stream (Crossterm backend)
-│   ├── ui.rs              # Ratatui rendering pipeline
-│   ├── components/        # Practice area, stats dashboard
-│   └── theme.rs           # Color palettes and styling tokens
-│
-├── storage/               # XDG filesystem persistence (serde_json)
-│   └── repository.rs
-│
-└── main.rs                # Entrypoint & DI wiring
-```
-
-### Key Architectural Invariants
-1. **Headless Domain Core**: `src/core/` compiles and runs independently of any terminal backend, making unit testing lightning fast via `cargo test`.
-2. **UTF-8 & Unicode Correctness**: Spanish characters (`ñ`, `á`, `¿`) and dead key combinations are handled via Unicode grapheme clusters and proper terminal column display width.
-3. **Monotonic Clocks**: All latency and duration calculations use `std::time::Instant`.
-
----
-
-## Technology Stack
-
-- **Language**: Rust (Edition 2021 / 2024)
-- **TUI Framework**: `ratatui` + `crossterm`
-- **Unicode Utilities**: `unicode-segmentation`, `unicode-width`
-- **Serialization**: `serde`, `serde_json`
-- **Directories**: `dirs` (XDG standard compliance)
-- **Testing**: Native `cargo test`
-
----
-
-## Instalación
-
-### Requisitos
-
-| | |
-| :--- | :--- |
-| **Rust** | 1.85 o superior (el proyecto usa la edición 2024) |
-| **Terminal** | Cualquier terminal ANSI/UTF-8. Con 103x39 o más se ve el mapa estelar completo; en terminales más chicas se usa automáticamente un diseño compacto |
-| **Teclado** | Pensado para la distribución española (`ñ`, tildes con tecla muerta, `¿ ¡`) |
-| **Sistema operativo** | Cualquiera donde funcione Rust |
-
-Si no tienes Rust, instálalo con [rustup](https://rustup.rs):
+**Linux / macOS**
 
 ```bash
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+curl -fsSL https://raw.githubusercontent.com/palominodev/mecanopro/master/scripts/install.sh | sh
 ```
 
-Si ya lo tienes, comprueba la versión con `rustc --version` y actualízalo con `rustup update` si es anterior a 1.85.
+**Windows (PowerShell)**
 
-### Opción 1: instalar directo desde GitHub
+```powershell
+irm https://raw.githubusercontent.com/palominodev/mecanopro/master/scripts/install.ps1 | iex
+```
 
-Un solo comando, sin clonar el repositorio:
+Los instaladores descargan el binario de la última versión publicada, comprueban su suma SHA-256 contra `SHA256SUMS.txt` y no instalan nada si no coincide. En Linux y macOS el programa queda en `~/.local/bin`; en Windows, en `%LOCALAPPDATA%\mecanopro\bin` (que se agrega al `PATH` del usuario). Después, abre una terminal y escribe:
+
+```bash
+mecanopro
+```
+
+### Otras formas de instalar
+
+Estas opciones compilan el programa, así que necesitas [Rust](https://rustup.rs) 1.87 o superior.
+
+**Con Cargo, directo desde GitHub:**
 
 ```bash
 cargo install --git https://github.com/palominodev/mecanopro
 ```
 
-### Opción 2: instalar desde el código fuente
+**Desde el código fuente**, con el instalador del repositorio ([`install.sh`](install.sh)):
 
 ```bash
 git clone https://github.com/palominodev/mecanopro.git
@@ -131,23 +50,7 @@ cd mecanopro
 ./install.sh
 ```
 
-El script comprueba que tengas Rust, detecta si ya hay una versión instalada (y ofrece actualizarla) y avisa si la carpeta de Cargo no está en tu `PATH`. Habla en español con la temática de la nave: logo, colores y una animación de despegue y aterrizaje. Ejecuta `./install.sh --help` para ver todas las opciones.
-
-Cualquiera de las dos opciones deja el programa `mecanopro` en `~/.cargo/bin`, así que puedes abrirlo desde cualquier carpeta:
-
-```bash
-mecanopro
-```
-
-Si la terminal dice que no encuentra el comando, agrega la carpeta de Cargo a tu `PATH`:
-
-```bash
-export PATH="$HOME/.cargo/bin:$PATH"   # agrega esta línea a ~/.bashrc o ~/.zshrc
-```
-
-### Actualizar y desinstalar
-
-Con el instalador, desde la carpeta del repositorio:
+**Actualizar o desinstalar** (desde la carpeta del repositorio):
 
 ```bash
 ./install.sh --install             # actualizar a la versión del código
@@ -155,48 +58,127 @@ Con el instalador, desde la carpeta del repositorio:
 ./install.sh --uninstall --purge   # desinstalar y borrar también tu progreso
 ```
 
-Tu progreso se conserva por defecto; en una terminal, el script pregunta antes de borrarlo.
-
-Si instalaste desde GitHub (opción 1):
+**Ejecutar sin instalar:**
 
 ```bash
-cargo install --git https://github.com/palominodev/mecanopro --force   # actualizar a la última versión
-cargo uninstall mecanopro                                              # desinstalar
+cargo run --release
 ```
 
-Desinstalar no borra tu progreso (ver la sección siguiente).
+### Requisitos
 
-### Ejecutar sin instalar
+| | |
+| :--- | :--- |
+| **Rust** | 1.87 o superior, solo si compilas desde el código fuente |
+| **Terminal** | Cualquier terminal ANSI/UTF-8. Con 103×39 o más ves el mapa estelar completo; en terminales más pequeñas se usa automáticamente un diseño compacto |
+| **Teclado** | Distribución española (`ñ`, tildes con tecla muerta, `¿ ¡`) |
 
-Desde la carpeta del repositorio clonado:
+## La regla de oro
 
-```bash
-cargo run --release      # compilar y abrir
-cargo test               # correr las pruebas
+> **Precisión y constancia antes que velocidad.**
+
+La velocidad llega sola cuando los dedos aciertan con ritmo. Escribir rápido y equivocarse a menudo hunde tu velocidad neta (por cada retroceso) y entrena malos movimientos. Por eso MecanoPro no desbloquea el siguiente nivel si tu precisión es menor a **96 %**, sin importar lo rápido que escribas.
+
+## Los 7 niveles (mapa estelar hasta 150 WPM / 750 CPM)
+
+Cada nivel es un planeta del mapa estelar. Para desbloquear el siguiente necesitas **≥ 96 % de precisión** y la velocidad mínima del nivel.
+
+| # | Planeta | Meta | Enfoque |
+| :-: | :--- | :--- | :--- |
+| 1 | Cimientos | 50 CPM · 10 WPM | Fila guía (`asdf`, `jklñ`) sin mirar el teclado |
+| 2 | Alfabeto | 100 CPM · 20 WPM | Alfabeto completo y alcance de cada dedo |
+| 3 | Ortografía | 175 CPM · 35 WPM | Tildes con tecla muerta, `ñ`, `ü`, `¿? ¡!`, `ch`, `ll`, `rr` |
+| 4 | Símbolos | 275 CPM · 55 WPM | Fila numérica, operadores y símbolos de código (`{ } [ ] ( ) _ & \| $ # @`) |
+| 5 | Cadencia | 400 CPM · 80 WPM | Combinaciones y palabras más frecuentes del español, ritmo continuo |
+| 6 | Fluidez | 550 CPM · 110 WPM | Prosa literaria y resistencia en textos largos |
+| 7 | Maestría (*Hiperespacio*) | **750 CPM · 150 WPM** | Velocidad de élite con literatura clásica |
+
+## Qué incluye
+
+**Interfaz de terminal**
+- Respuesta inmediata a cada tecla, construida con Ratatui y Crossterm.
+- CPM, WPM y precisión en vivo mientras escribes.
+- Teclado interactivo en pantalla que marca la tecla siguiente y la zona de cada dedo.
+- Todo se maneja con el teclado, con atajos estilo vim (`h j k l`, `g G`).
+
+**Análisis y práctica adaptativa**
+- Resumen al terminar cada sesión: velocidad, precisión y constancia (variación entre pulsaciones).
+- Tabla de teclas débiles con intentos, errores y latencia por tecla.
+- Repaso adaptativo que te hace practicar las palabras que más fallas.
+- Historial de sesiones y mejores marcas por lección.
+
+**Privacidad**
+- Funciona sin conexión. Tu progreso vive en un archivo de tu equipo y nunca se envía a ningún sitio.
+
+## Controles
+
+| Pantalla | Tecla | Acción |
+| :--- | :--- | :--- |
+| Mapa estelar | `←` `→` / `h` `l` | Moverse entre planetas |
+| | `Inicio` `Fin` / `g` `G` | Primer / último planeta |
+| | `Enter` | Aterrizar en el planeta; con la nave ya posada, abrir el observatorio |
+| | `d` | Repaso adaptativo |
+| | `e` | Estadísticas |
+| | `b` | Historial de sesiones |
+| | `q` | Salir |
+| Observatorio | `Enter` / `Esc` | Ver las lecciones / volver al mapa |
+| Lecciones | `↑` `↓` / `k` `j` | Elegir lección |
+| | `RePág` `AvPág` / `Ctrl+b` `Ctrl+f` / `Ctrl+u` `Ctrl+d` | Desplazarse por página |
+| | `Inicio` `Fin` / `g` `G` | Primera / última lección |
+| | `Enter` | Empezar la lección |
+| | `Esc` / `←` / `h` / `q` / `Retroceso` | Volver al mapa |
+| Práctica | `Tab` | Reiniciar la sesión |
+| | `Esc` | Abandonar la sesión |
+| Resumen | `Enter` / `s` | Siguiente lección |
+| | `r` | Repetir |
+| | `Esc` / `m` | Volver al menú |
+| Estadísticas | `d` | Repaso adaptativo |
+| Estadísticas / Historial | `Esc` / `Enter` / `q` | Volver al mapa |
+| En cualquier pantalla | `Ctrl+C` | Salir |
+
+También puedes usar el ratón: la rueda recorre los planetas y las lecciones, y un clic selecciona (un segundo clic sobre lo ya seleccionado lo abre).
+
+## Tus datos
+
+Todo tu progreso se guarda en un único archivo local:
+
+| Sistema | Ruta |
+| :--- | :--- |
+| Linux | `~/.local/share/mecanopro/progress.json` (o `$XDG_DATA_HOME/mecanopro/progress.json`) |
+| macOS | `~/Library/Application Support/mecanopro/progress.json` |
+| Windows | `%APPDATA%\mecanopro\progress.json` |
+
+Contiene tus niveles desbloqueados, mejores marcas, estadísticas por tecla e historial de sesiones; las sesiones antiguas se resumen por día para que el archivo no crezca sin límite. Para empezar de cero, borra el archivo; para hacer una copia de seguridad, cópialo.
+
+El archivo lleva una versión de esquema y se migra solo cuando actualizas. Si alguna vez no se puede leer, nunca se sobrescribe: se renombra a `progress.corrupt-<timestamp>.json` en la misma carpeta para que puedas recuperarlo. Sin telemetría, sin cuentas, sin red.
+
+## Arquitectura
+
+Arquitectura hexagonal: la lógica de mecanografía no depende de la terminal.
+
+```
+src/
+├── core/      # Dominio puro: motor de escritura, métricas, currículo, palabras (sin crossterm/ratatui)
+├── tui/       # Presentación: eventos de teclado y ratón, renderizado con Ratatui, componentes
+├── storage/   # Persistencia local en JSON (serde_json + dirs)
+└── main.rs    # Arranque y configuración de la terminal
 ```
 
-La versión de depuración (sin `--release`) tarda bastante más en arrancar; usa `--release` para practicar.
+- `src/core/` se prueba sin terminal con `cargo test`.
+- Los caracteres del español (`ñ`, `á`, `¿`) se manejan como grafemas Unicode con su ancho real en columnas.
+- Todos los tiempos se miden con relojes monotónicos (`std::time::Instant`).
 
-## Your Data
+Para contribuir: `cargo test` y `cargo clippy -- -D warnings` deben pasar sin errores. Las reglas completas están en [`AGENTS.md`](AGENTS.md).
 
-Progress is stored locally, in a single file:
+## Hoja de ruta
 
-```
-~/.local/share/mecanopro/progress.json
-```
+El historial ya guarda los datos necesarios para estas funciones, pero aún no están construidas:
 
-It holds your tier unlocks, personal bests, per-key statistics and session history. Nothing is sent anywhere. To start over, delete the file — MecanoPro recreates it on the next run. To back it up, copy it.
+- **Mapa de calor de errores** sobre el teclado, en lugar de la tabla de teclas débiles.
+- **Matriz de confusión**: qué tecla pulsas cuando fallas una tecla concreta.
+- **Latencia por mano y por dedo.**
+- **Exportar e importar** tu progreso en JSON para moverlo entre equipos.
+- **WPM neto en pantalla**: ya se calcula y se guarda, pero todavía no se muestra.
 
-The file carries a schema version and is migrated forward automatically. An unreadable file is never silently overwritten: it is renamed to `progress.corrupt-<timestamp>.json` beside the original so you can recover it.
+## Licencia
 
----
-
-## Roadmap
-
-Session history records everything these need, but none of them is built yet:
-
-- **Error heatmap** — per-key error frequency rendered as a keyboard heatmap, replacing today's plain weak-key table.
-- **Confusion matrix** — which key you actually press when you miss a given key. The data (`expected`, `actual`) is captured per keystroke; only the aggregation is missing.
-- **Per-hand / per-finger latency** — finger-zone mapping already exists for keyboard colouring; it is not yet aggregated into timing statistics.
-- **JSON export / import** — move your progress between machines.
-- **Net WPM display** — computed and persisted today, not shown anywhere in the UI.
+[MIT](LICENSE) © 2026 palominodev
