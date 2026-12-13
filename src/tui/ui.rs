@@ -1,19 +1,22 @@
 use crate::core::Curriculum;
 use crate::core::model::{Lesson, PlanetStatus, SessionKind, SessionRecord, Tier};
-use crate::tui::animation::ShipPhase;
+use crate::tui::animation::{Facing, ShipPhase};
 use crate::tui::app::{App, CurrentView};
 use crate::tui::ascii::AsciiArt;
 use crate::tui::components::{
-    KeyboardVisualizer, StatsBar, SummaryModal, TypingArea, render_map_card, render_observatory,
+    KeyboardVisualizer, StatsBar, SummaryModal, TypingArea, planet_sphere::paint_half_block,
+    render_map_card, render_observatory,
 };
 use crate::tui::planet_layout::{
     MapMode, MenuRow, band_viewport_start, display_index_of, info_column, map_mode, planet_layout,
     ship_gutter, ship_x, ship_y, sprite_lane,
 };
+use crate::tui::planets::halfblock::HalfBlockCell;
+use crate::tui::ship_sprite::{SHIP_HEIGHT, SHIP_WIDTH, plume_cells, ship_cells};
 use crate::tui::theme::Theme;
 use ratatui::{
     Frame,
-    layout::{Alignment, Constraint, Direction, Layout, Rect},
+    layout::{Alignment, Constraint, Direction, Layout, Position, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Paragraph, Wrap},
@@ -73,6 +76,7 @@ fn render_observatory_view(f: &mut Frame, app: &App) {
             tp.status,
             app.ship.total_elapsed(),
             app.reduced_motion,
+            app.orbit_progress(),
         );
     }
 }
@@ -495,9 +499,13 @@ fn render_main_menu(f: &mut Frame, app: &App) {
 /// straddled cards' centers by the fractional planet position, while
 /// [`ship_y`] holds the sprite-lane middle row and dips down onto the
 /// docked card's top row by `dock_depth` while [`ShipPhase::Descending`]
-/// (reversing while [`ShipPhase::Ascending`]). A WARP_TRAIL underlay
-/// streaks behind the ship (left of it) during [`ShipPhase::Traveling`],
-/// flicker-synced with the thruster frames.
+/// (reversing while [`ShipPhase::Ascending`]). The ship is an 11x3
+/// side-view sprite painted cell by cell with true-color half blocks
+/// ([`ship_cells`]), nose toward the travel direction; transparent
+/// subpixels leave the starfield or planet disc behind untouched. During
+/// [`ShipPhase::Traveling`] a flame plume ([`plume_cells`]) trails on the
+/// sprite's middle row, directly behind the ship, flicker-synced with the
+/// thruster frames.
 fn render_ship_sprite(f: &mut Frame, map_area: Rect, planet_rects: &[Rect], app: &App) {
     let gutter = ship_gutter(map_area);
     // D10: reduced motion pins the thruster flicker at frame 0; full mode
@@ -507,9 +515,8 @@ fn render_ship_sprite(f: &mut Frame, map_area: Rect, planet_rects: &[Rect], app:
     } else {
         app.ship.frame_index()
     };
-    let frame = &AsciiArt::SHIP_FRAMES[frame_idx];
-    let sprite_h = frame.len() as u16;
-    let frame_w = AsciiArt::SHIP_FRAME_WIDTH as u16;
+    let sprite_h = SHIP_HEIGHT;
+    let frame_w = SHIP_WIDTH;
 
     if planet_rects.iter().all(|r| r.width == 0 || r.height == 0) {
         return; // degenerate layout: no visible planet to fly over
@@ -562,35 +569,45 @@ fn render_ship_sprite(f: &mut Frame, map_area: Rect, planet_rects: &[Rect], app:
     let rect_y = top.clamp(map_area.y, max_y);
 
     let rect = Rect::new(rect_x, rect_y, frame_w, sprite_h);
+    let facing = app.ship.facing();
+    let buf = f.buffer_mut();
+    let buf_area = buf.area;
+    let paint = |buf: &mut ratatui::buffer::Buffer, x: i32, y: i32, half: &HalfBlockCell| {
+        let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) else {
+            return;
+        };
+        let pos = Position::new(x, y);
+        if !map_area.contains(pos) || !buf_area.contains(pos) {
+            return;
+        }
+        if let Some(cell) = buf.cell_mut(pos) {
+            paint_half_block(cell, half);
+        }
+    };
 
-    // WARP_TRAIL underlay: horizontal streaks back along the flight lane
-    // behind the ship, flicker-synced with the thruster frames while the
-    // ship is mid-flight.
-    if app.ship.phase() == ShipPhase::Traveling {
-        let trail = &AsciiArt::WARP_TRAIL[frame_idx];
-        let trail_x = (i32::from(rect.x) - i32::from(frame_w)).max(i32::from(map_area.x)) as u16;
-        let trail_rect = Rect::new(trail_x, rect.y, frame_w, rect.height);
-        let trail_lines: Vec<Line> = trail
-            .iter()
-            .map(|row| Line::from(Span::styled(*row, Style::default().fg(Theme::ACCENT))))
-            .collect();
-        f.render_widget(Paragraph::new(trail_lines), trail_rect);
+    for (row, cells) in ship_cells(facing, frame_idx).iter().enumerate() {
+        for (col, half) in cells.iter().enumerate() {
+            paint(
+                buf,
+                i32::from(rect.x) + col as i32,
+                i32::from(rect.y) + row as i32,
+                half,
+            );
+        }
     }
 
-    let lines: Vec<Line> = frame
-        .iter()
-        .enumerate()
-        .map(|(i, line)| {
-            let is_thruster_line = i == frame.len() - 1;
-            let color = if frame_idx == 1 && is_thruster_line {
-                Theme::ERROR
-            } else {
-                Theme::ACCENT
+    // Travel plume: flame cells on the sprite's middle row, directly behind
+    // the ship (opposite the nose), index 0 nearest the hull.
+    if app.ship.phase() == ShipPhase::Traveling {
+        let plume_y = i32::from(rect.y) + 1;
+        for (i, half) in plume_cells(frame_idx).iter().enumerate() {
+            let x = match facing {
+                Facing::Right => i32::from(rect.x) - 1 - i as i32,
+                Facing::Left => i32::from(rect.x) + i32::from(SHIP_WIDTH) + i as i32,
             };
-            Line::from(Span::styled(*line, Style::default().fg(color)))
-        })
-        .collect();
-    f.render_widget(Paragraph::new(lines), rect);
+            paint(buf, x, plume_y, half);
+        }
+    }
 }
 
 /// Styled [`Line`] for one row of the planet lesson list. Headers render
@@ -1102,6 +1119,50 @@ mod tests {
             .collect()
     }
 
+    /// Truecolor value of a pure sprite tone.
+    fn rgb(c: crate::tui::planets::Rgb) -> Color {
+        Color::Rgb(c.r, c.g, c.b)
+    }
+
+    /// Positions of every cell painted with the ship's cockpit tone (fg or
+    /// bg). `▀`/`▄` are shared with the planets, so the ship is found by
+    /// its exclusive cockpit color instead of a glyph.
+    fn ship_cells_at(buffer: &ratatui::buffer::Buffer) -> Vec<(u16, u16)> {
+        let cockpit = rgb(crate::tui::ship_sprite::COCKPIT);
+        let area = buffer.area();
+        (area.y..area.y + area.height)
+            .flat_map(|y| (area.x..area.x + area.width).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                buffer
+                    .cell(ratatui::layout::Position::new(x, y))
+                    .is_some_and(|c| c.fg == cockpit || c.bg == cockpit)
+            })
+            .collect()
+    }
+
+    /// Positions of every cell whose fg is the plume's near tone (the plume
+    /// cell right behind the ship).
+    fn plume_cells_at(buffer: &ratatui::buffer::Buffer) -> Vec<(u16, u16)> {
+        let near = rgb(crate::tui::ship_sprite::PLUME_NEAR);
+        let area = buffer.area();
+        (area.y..area.y + area.height)
+            .flat_map(|y| (area.x..area.x + area.width).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                buffer
+                    .cell(ratatui::layout::Position::new(x, y))
+                    .is_some_and(|c| c.fg == near)
+            })
+            .collect()
+    }
+
+    /// Renders `app` at `width x height` and returns the buffer.
+    fn render_buffer(app: &App, width: u16, height: u16) -> ratatui::buffer::Buffer {
+        let backend = TestBackend::new(width, height);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|f| render(f, app)).unwrap();
+        terminal.backend().buffer().clone()
+    }
+
     /// Concatenates the symbols of the cells inside `rect`, so assertions
     /// can scope their scans to a single widget's area.
     fn rect_symbols(buffer: &ratatui::buffer::Buffer, rect: Rect) -> String {
@@ -1344,23 +1405,15 @@ mod tests {
 
         let map = map_body_area(Rect::new(0, 0, 120, 40));
         let gutter = ship_gutter(map);
-        let mut ship_cells = 0usize;
-        // █ is also a ship body glyph shared with other chrome, so
-        // ship detection matches the ship-exclusive ◄/► glyphs only.
-        for y in map.y..map.y + map.height {
-            for x in map.x..map.x + map.width {
-                if let Some(cell) = buffer.cell(ratatui::layout::Position::new(x, y))
-                    && matches!(cell.symbol(), "◄" | "►")
-                {
-                    assert!(
-                        y >= gutter.y && y < gutter.y + gutter.height,
-                        "parked ship must stay inside the top gutter row (y={y})"
-                    );
-                    ship_cells += 1;
-                }
-            }
+        // The ship is located by its exclusive cockpit color.
+        let cells = ship_cells_at(buffer);
+        assert!(!cells.is_empty(), "parked ship sprite must render");
+        for (_, y) in cells {
+            assert!(
+                y >= gutter.y && y < gutter.y + gutter.height,
+                "parked ship must stay inside the top gutter row (y={y})"
+            );
         }
-        assert!(ship_cells > 0, "parked ship sprite must render");
     }
 
     #[test]
@@ -1383,7 +1436,7 @@ mod tests {
         );
         assert_eq!(map_mode(compact_map), MapMode::Compact);
         assert!(
-            !render_to_string(&app, 100, 21).contains("◄███►"),
+            ship_cells_at(&render_buffer(&app, 100, 21)).is_empty(),
             "no ship lane below the 13-row Full threshold"
         );
 
@@ -1393,7 +1446,7 @@ mod tests {
         assert_eq!(full_map.height, 13, "fixture premise: threshold + 1");
         assert_eq!(map_mode(full_map), MapMode::Full);
         assert!(
-            render_to_string(&app, 100, 22).contains("◄███►"),
+            !ship_cells_at(&render_buffer(&app, 100, 22)).is_empty(),
             "Full mode renders the ship gutter at threshold + 1"
         );
     }
@@ -1481,7 +1534,7 @@ mod tests {
         app.user_progress = UserProgress::default();
         app.selected_planet_index = 0;
         // Slice-1 occlusion constraint: a ship DOCKED on a tier-4 card
-        // covers ~7 left columns of that sprite lane (SHIP_FRAME_WIDTH), so
+        // covers ~11 left columns of that sprite lane (SHIP_WIDTH), so
         // frame-diff tests must either diff only visible columns or park
         // the ship elsewhere. Here the ship parks idle in the top gutter
         // over tier 0, so every lane's differing columns stay uncovered.
@@ -1587,12 +1640,11 @@ mod tests {
             app.reduced_motion = reduced;
             app
         };
+        // The flicker is a flame color change (glyphs stay), so the
+        // gutter is compared cell by cell, colors included.
         let gutter_symbols = |app: &App| {
-            let backend = TestBackend::new(120, 40);
-            let mut terminal = Terminal::new(backend).unwrap();
-            terminal.draw(|f| render(f, app)).unwrap();
             let map = map_body_area(Rect::new(0, 0, 120, 40));
-            rect_symbols(terminal.backend().buffer(), ship_gutter(map))
+            lane_cells(&render_buffer(app, 120, 40), ship_gutter(map))
         };
 
         // Full mode: the thruster flicker visibly changes the gutter.
@@ -1711,6 +1763,9 @@ mod tests {
         let mut app = App::new();
         app.user_progress = UserProgress::default();
         app.selected_planet_index = 0;
+        // App::new() loads saved progress; pin the ship at planet 0 so the
+        // move below really travels right.
+        app.ship = crate::tui::animation::ShipAnimation::new(0);
         app.move_planet_right(); // Traveling toward planet 1, still mid-flight
 
         let backend = TestBackend::new(120, 40);
@@ -1720,35 +1775,68 @@ mod tests {
 
         let map = map_body_area(Rect::new(0, 0, 120, 40));
         let lane_bottom = map.y + SHIP_GUTTER_HEIGHT;
-        let mut ship_min_x: Option<u16> = None;
-        // █ is not ship-exclusive, so the travelling
-        // ship is detected by its exclusive ◄/► bow/stern glyphs.
-        for y in map.y..map.y + map.height {
-            for x in map.x..map.x + map.width {
-                if let Some(cell) = buffer.cell(ratatui::layout::Position::new(x, y))
-                    && matches!(cell.symbol(), "◄" | "►")
-                {
-                    assert!(
-                        y < lane_bottom,
-                        "travelling ship must fly inside the top gutter row (y={y})"
-                    );
-                    ship_min_x = Some(ship_min_x.map_or(x, |m: u16| m.min(x)));
-                }
-            }
+        // The travelling ship is located by its exclusive cockpit color.
+        let ship = ship_cells_at(buffer);
+        assert!(!ship.is_empty(), "travelling ship must render its sprite");
+        for &(_, y) in &ship {
+            assert!(
+                y < lane_bottom,
+                "travelling ship must fly inside the top gutter row (y={y})"
+            );
         }
-        let ship_min_x = ship_min_x.expect("travelling ship must render its sprite");
+        let ship_min_x = ship.iter().map(|&(x, _)| x).min().unwrap_or(0);
         assert!(
             ship_min_x >= map.x,
-            "ship glyphs must stay inside the map body (x >= {}), found min x {ship_min_x}",
+            "ship cells must stay inside the map body (x >= {}), found min x {ship_min_x}",
             map.x
         );
 
-        // WARP_TRAIL streaks (═ is exclusive to the trail) flicker behind the
-        // ship, pointing back toward the gutter, during the whole flight.
-        let rendered = render_to_string(&app, 120, 40);
+        // The plume trails behind the ship (opposite the nose) during the
+        // whole flight: travelling right, it sits left of the ship.
+        let plume = plume_cells_at(buffer);
+        assert!(!plume.is_empty(), "plume must be visible during travel");
+        for &(px, _) in &plume {
+            assert!(
+                px < ship_min_x,
+                "travelling right, plume x {px} must be left of every ship cell (min {ship_min_x})"
+            );
+        }
+
+        // Travelling left: the nose flips and the plume trails on the right.
+        let mut left = App::new();
+        left.user_progress = UserProgress::default();
+        left.selected_planet_index = 3;
+        left.ship = crate::tui::animation::ShipAnimation::new(3);
+        left.move_planet_left();
+        let buffer = render_buffer(&left, 120, 40);
+        let ship = ship_cells_at(&buffer);
+        assert!(!ship.is_empty(), "left-travelling ship must render");
+        let ship_max_x = ship.iter().map(|&(x, _)| x).max().unwrap_or(0);
+        let plume = plume_cells_at(&buffer);
+        assert!(!plume.is_empty(), "plume must be visible travelling left");
+        for &(px, _) in &plume {
+            assert!(
+                px > ship_max_x,
+                "travelling left, plume x {px} must be right of every ship cell (max {ship_max_x})"
+            );
+        }
+    }
+
+    #[test]
+    fn idle_ship_paints_no_plume() {
+        let mut app = App::new();
+        app.user_progress = UserProgress::default();
+        app.selected_planet_index = 0;
+        app.ship.snap_to(0);
+
+        let buffer = render_buffer(&app, 120, 40);
         assert!(
-            rendered.contains('═'),
-            "WARP_TRAIL must be visible during travel:\n{rendered}"
+            !ship_cells_at(&buffer).is_empty(),
+            "idle ship must render in full mode"
+        );
+        assert!(
+            plume_cells_at(&buffer).is_empty(),
+            "idle ship must not paint the travel plume"
         );
     }
 
@@ -1793,46 +1881,26 @@ mod tests {
         // the map body is 62% of window width and the derived MIN_FULL_HEIGHT
         // is checked against `chunks[1].height` (window height minus the
         // 6-row header and 3-row footer).
-        let rendered_full = render_to_string(&app, 120, 40);
-        assert!(
-            rendered_full.contains("◄███►"),
-            "expected ship sprite in Full mode:\n{rendered_full}"
-        );
+        let buffer = render_buffer(&app, 120, 40);
+        let ship = ship_cells_at(&buffer);
+        assert!(!ship.is_empty(), "expected ship sprite in Full mode");
 
         // The horizontal band parks the ship over the selected card's
         // columns (its lerped center), not at an arbitrary map column.
-        let backend = TestBackend::new(120, 40);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal.draw(|f| render(f, &app)).unwrap();
-        let buffer = terminal.backend().buffer();
         let map = map_body_area(Rect::new(0, 0, 120, 40));
         let card = planet_layout(map, app.selected_planet_index)[app.selected_planet_index];
-        let mut leftmost: Option<u16> = None;
-        'scan: for x in map.x..map.x + map.width {
-            for y in map.y..map.y + map.height {
-                if matches!(
-                    buffer
-                        .cell(ratatui::layout::Position::new(x, y))
-                        .map(|c| c.symbol()),
-                    Some("◄" | "►")
-                ) {
-                    leftmost = Some(x);
-                    break 'scan;
-                }
-            }
+        for &(x, _) in &ship {
+            assert!(
+                x >= card.x && x < card.x + PLANET_CARD_WIDTH,
+                "ship must park over the selected card ({}..{}), found ship cell at x {x}",
+                card.x,
+                card.x + PLANET_CARD_WIDTH
+            );
         }
-        let leftmost = leftmost.expect("ship sprite must render in Full mode");
-        assert!(
-            leftmost >= card.x && leftmost < card.x + PLANET_CARD_WIDTH,
-            "ship must park over the selected card ({}..{}), found leftmost glyph at x {leftmost}",
-            card.x,
-            card.x + PLANET_CARD_WIDTH
-        );
 
-        let rendered_compact = render_to_string(&app, 40, 12);
         assert!(
-            !rendered_compact.contains("◄███►"),
-            "compact mode must not render the ship sprite:\n{rendered_compact}"
+            ship_cells_at(&render_buffer(&app, 40, 12)).is_empty(),
+            "compact mode must not render the ship sprite"
         );
     }
 
@@ -1864,44 +1932,29 @@ mod tests {
 
         // MainMenu keeps rendering, docking ship included, for the whole
         // descent; the docked state it lands in is the map's to keep.
+        let ship = ship_cells_at(buffer);
+        assert!(!ship.is_empty(), "docking ship must stay visible pre-flip");
         let rendered = render_to_string(&app, 120, 40);
-        assert!(
-            rendered.contains("◄███►"),
-            "docking ship must stay visible pre-flip:\n{rendered}"
-        );
         assert!(
             rendered.contains('◎'),
             "MainMenu content must render pre-flip:\n{rendered}"
         );
 
         // The dock is a real vertical move onto the planet's card: the ship's
-        // column stays pinned over the target card's span for the whole
+        // columns stay pinned over the target card's span for the whole
         // descent while its rows dip onto the card's top row.
-        let mut ship_col: Option<u16> = None;
-        'scan: for y in 0..buffer.area().height {
-            for x in 0..buffer.area().width {
-                if matches!(
-                    buffer
-                        .cell(ratatui::layout::Position::new(x, y))
-                        .map(|c| c.symbol()),
-                    Some("◄")
-                ) {
-                    ship_col = Some(x);
-                    break 'scan;
-                }
-            }
-        }
-        let ship_col = ship_col.expect("docking ship must render its leftmost glyph");
         let card = planet_layout(
             map_body_area(Rect::new(0, 0, 120, 40)),
             app.selected_planet_index,
         )[app.selected_planet_index];
-        assert!(
-            ship_col >= card.x && ship_col < card.x + card.width,
-            "docking ship must stay over the target card ({}..{}), found leftmost glyph at x {ship_col}",
-            card.x,
-            card.x + card.width
-        );
+        for &(x, _) in &ship {
+            assert!(
+                x >= card.x && x < card.x + card.width,
+                "docking ship must stay over the target card ({}..{}), found ship cell at x {x}",
+                card.x,
+                card.x + card.width
+            );
+        }
     }
 
     #[test]
@@ -1924,21 +1977,9 @@ mod tests {
         let gutter = ship_gutter(map);
         let gutter_core_y = gutter.y + gutter.height / 2;
 
-        // Collect the rows carrying the ship's ◄/► markers (exclusive to
-        // the ship sprite; sphere lanes never use them).
-        let mut ship_rows: Vec<u16> = Vec::new();
-        for y in 0..buffer.area().height {
-            for x in 0..buffer.area().width {
-                if matches!(
-                    buffer
-                        .cell(ratatui::layout::Position::new(x, y))
-                        .map(|c| c.symbol()),
-                    Some("◄" | "►")
-                ) {
-                    ship_rows.push(y);
-                }
-            }
-        }
+        // Rows carrying the ship's cockpit color (exclusive to the ship
+        // sprite; sphere palettes never use it).
+        let ship_rows: Vec<u16> = ship_cells_at(buffer).iter().map(|&(_, y)| y).collect();
         assert!(!ship_rows.is_empty(), "docked ship must render its sprite");
 
         // D9: the docked ship stays pinned into the target card's sprite
@@ -2004,7 +2045,7 @@ mod tests {
         let rendered = render_to_string(&app, 80, 24);
 
         assert!(
-            rendered.contains("◄███►"),
+            !ship_cells_at(&render_buffer(&app, 80, 24)).is_empty(),
             "expected ship sprite in:\n{rendered}"
         );
         assert!(
@@ -2085,6 +2126,42 @@ mod tests {
         );
     }
 
+    /// An app docked on tier 1 and opened into the observatory through
+    /// the public flow (confirm → dock → confirm), with `reduced_motion`
+    /// set explicitly.
+    fn observatory_app(reduced_motion: bool) -> App {
+        let mut app = App::new();
+        app.user_progress = UserProgress::default();
+        app.reduced_motion = reduced_motion;
+        app.selected_planet_index = Tier::Tier1Foundation.index();
+        app.ship.snap_to(app.selected_planet_index);
+        app.confirm_planet();
+        app.finish_ship_animation();
+        app.confirm_planet();
+        assert_eq!(app.current_view, CurrentView::Observatory);
+        app
+    }
+
+    #[test]
+    fn observatory_shows_the_orbiting_ship() {
+        let app = observatory_app(false);
+        let buffer = render_buffer(&app, 120, 40);
+        assert!(
+            !ship_cells_at(&buffer).is_empty(),
+            "the observatory must paint the orbiting ship"
+        );
+    }
+
+    #[test]
+    fn observatory_shows_no_ship_under_reduced_motion() {
+        let app = observatory_app(true);
+        let buffer = render_buffer(&app, 120, 40);
+        assert!(
+            ship_cells_at(&buffer).is_empty(),
+            "reduced motion keeps the frozen observatory without a ship"
+        );
+    }
+
     #[test]
     fn finished_session_relights_passed_tier_card_conquered() {
         // Integration (three-step flow + status-as-lighting): pass a
@@ -2141,6 +2218,11 @@ mod tests {
             .selected_lesson()
             .expect("a lesson must be selected")
             .clone();
+        assert_eq!(
+            lesson.id,
+            Curriculum::lessons_for_tier(Tier::Tier1Foundation)[0].id,
+            "fixture premise: the pass must be the one that completes Tier1"
+        );
         app.start_practice(lesson);
         let text = app.current_engine.as_ref().unwrap().lesson.text.clone();
         for ch in text.chars() {
@@ -2267,6 +2349,10 @@ mod tests {
         assert!(
             !rendered.contains('█'),
             "compact mode must not render the ship sprite:\n{rendered}"
+        );
+        assert!(
+            ship_cells_at(buffer).is_empty(),
+            "compact mode must not paint any ship cell"
         );
     }
 

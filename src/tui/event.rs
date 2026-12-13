@@ -551,6 +551,36 @@ mod tests {
         assert_eq!(selected.tier, Tier::Tier2FullAlphabet);
     }
 
+    /// Docks the selected planet and opens its observatory with motion on,
+    /// then lets 1000 ms of the 3 s orbit run.
+    fn observatory_mid_orbit() -> App {
+        let mut app = App::new();
+        app.user_progress = UserProgress::default();
+        app.reduced_motion = false;
+        app.ship = crate::tui::animation::ShipAnimation::new(app.selected_planet_index);
+        app.confirm_planet();
+        app.finish_ship_animation();
+        app.confirm_planet();
+        assert_eq!(app.current_view, CurrentView::Observatory);
+        app.advance_animation(std::time::Duration::from_millis(1000));
+        assert_eq!(app.current_view, CurrentView::Observatory);
+        app
+    }
+
+    #[test]
+    fn enter_mid_orbit_opens_the_lessons_at_once() {
+        let mut app = observatory_mid_orbit();
+        EventHandler::handle_key(&mut app, key(KeyCode::Enter));
+        assert_eq!(app.current_view, CurrentView::PlanetLessons);
+    }
+
+    #[test]
+    fn esc_mid_orbit_returns_to_the_map() {
+        let mut app = observatory_mid_orbit();
+        EventHandler::handle_key(&mut app, key(KeyCode::Esc));
+        assert_eq!(app.current_view, CurrentView::MainMenu);
+    }
+
     #[test]
     fn test_mainmenu_single_enter_without_settle_stays_mainmenu() {
         let mut app = App::new();

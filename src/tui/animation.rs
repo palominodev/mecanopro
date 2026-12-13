@@ -16,6 +16,9 @@ pub const TRAVEL_MAX: Duration = Duration::from_millis(420);
 pub const DESCEND: Duration = Duration::from_millis(260);
 /// Duration of a [`ShipPhase::Ascending`] transition.
 pub const ASCEND: Duration = Duration::from_millis(200);
+/// Length of the observatory ship orbit: one full turn around the docked
+/// planet, after which the lesson list opens by itself.
+pub const ORBIT: Duration = Duration::from_millis(3000);
 /// Thruster flicker half-period; see [`ShipAnimation::frame_index`].
 pub const FLICKER: Duration = Duration::from_millis(120);
 /// Number of drawn frames per entry of the rollback sprite map
@@ -36,6 +39,13 @@ pub enum ShipPhase {
     Ascending,
 }
 
+/// Horizontal direction the ship's nose points to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Facing {
+    Right,
+    Left,
+}
+
 /// Duration-driven ship animation state, advanced only via [`ShipAnimation::advance`].
 #[derive(Debug, Clone, Copy)]
 pub struct ShipAnimation {
@@ -45,6 +55,7 @@ pub struct ShipAnimation {
     elapsed: Duration,
     duration: Duration,
     total_elapsed: Duration, // monotonic; drives thruster flicker even when idle
+    facing: Facing,
 }
 
 impl ShipAnimation {
@@ -58,7 +69,13 @@ impl ShipAnimation {
             elapsed: Duration::ZERO,
             duration: Duration::ZERO,
             total_elapsed: Duration::ZERO,
+            facing: Facing::Right,
         }
+    }
+
+    /// Direction of the last flight that started; [`Facing::Right`] before any.
+    pub fn facing(&self) -> Facing {
+        self.facing
     }
 
     /// Current animation phase.
@@ -107,11 +124,17 @@ impl ShipAnimation {
 
     /// Starts a flight to `target`, continuing from the current
     /// interpolated position so [`ShipAnimation::position`] never jumps.
+    /// Turns the ship toward `target`; the only place facing changes.
     pub fn travel_to(&mut self, target: usize) {
         let target_pos = target as f32;
         let current = self.position();
         if self.is_idle() && (current - target_pos).abs() < f32::EPSILON {
             return;
+        }
+        if target_pos > current {
+            self.facing = Facing::Right;
+        } else if target_pos < current {
+            self.facing = Facing::Left;
         }
         self.from = current;
         self.to = target_pos;
@@ -410,6 +433,35 @@ mod tests {
             phase_total, 4,
             "ShipPhase variant set must stay exactly Idle/Traveling/Descending/Ascending"
         );
+    }
+
+    #[test]
+    fn facing_defaults_right_and_follows_travel_direction() {
+        let mut anim = ShipAnimation::new(3);
+        assert_eq!(anim.facing(), Facing::Right);
+        anim.travel_to(1);
+        assert_eq!(anim.facing(), Facing::Left);
+        anim.complete();
+        anim.travel_to(5);
+        assert_eq!(anim.facing(), Facing::Right);
+    }
+
+    #[test]
+    fn facing_survives_non_travel_transitions() {
+        let mut anim = ShipAnimation::new(3);
+        anim.travel_to(1);
+        anim.complete();
+        assert_eq!(anim.facing(), Facing::Left);
+        anim.descend();
+        assert_eq!(anim.facing(), Facing::Left, "descend");
+        anim.ascend();
+        assert_eq!(anim.facing(), Facing::Left, "ascend");
+        anim.complete();
+        assert_eq!(anim.facing(), Facing::Left, "complete");
+        anim.snap_to(6);
+        assert_eq!(anim.facing(), Facing::Left, "snap_to");
+        anim.travel_to(6);
+        assert_eq!(anim.facing(), Facing::Left, "travel_to current position");
     }
 
     #[test]
