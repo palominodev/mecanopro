@@ -71,8 +71,8 @@ impl SubpixelDisc {
 }
 
 /// Shades a planet disc on a `cols × rows` cell grid at two subpixels per
-/// cell. Same inputs as [`super::lighting::shade_disc`] minus the output
-/// buffer, so the renderer can swap call sites one for one.
+/// cell. Took over the inputs of the removed glyph-ramp `shade_disc`, so
+/// the renderer swapped call sites one for one.
 pub fn shade_disc_halfblock(
     cfg: &PlanetConfig,
     status: PlanetStatus,

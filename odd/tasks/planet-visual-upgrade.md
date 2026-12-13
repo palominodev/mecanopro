@@ -28,7 +28,7 @@ Branch: `feat/planet-visual-upgrade`. Framework stays Ratatui (user decision).
   (new `palette.rs` interpolation), per-cell `(upper: Rgb, lower: Rgb, inside)`
   output. Keep `RAMP`/`shade_disc` until T2 removes their last caller. Tests
   first. Route: delegated writer.
-- [ ] T2 (renderer, S1-S6): `planet_sphere.rs` renders the half-block cells;
+- [x] T2 (renderer, S1-S6): `planet_sphere.rs` renders the half-block cells;
   wire map/navigation views; preserve rotation + reduced motion; delete the
   glyph-ramp path and its dead tests; adapt affected tests. Route: delegated
   writer.
@@ -44,6 +44,7 @@ Branch: `feat/planet-visual-upgrade`. Framework stays Ratatui (user decision).
 - L2 (user decisions): path = redesign on Ratatui (recommended option);
   "No vamos a utilizar imagenes"; priority = planet map / navigation.
 - L4 (T1 done): delegated writer. New src/tui/planets/halfblock.rs (HalfBlockCell, SubpixelDisc, shade_disc_halfblock(cfg,status,phase,cols,rows) — shade_disc signature minus the output buffer, 1:1 swap for T2), palette lerp/night, mod.rs exports. 8 tests, RED->GREEN evidence. Aspect: no CELL_ASPECT change needed (sample_sphere normalizes per-axis; rows*2 covers the same area). surface.rs returns step 0..=4 -> base color = lerp(secondary, primary, step/4). cell() returns BLANK out of range (no panic). cargo test 331+2, clippy -D warnings, fmt --check green. T2 note: SubpixelDisc allocates a Vec per frame; decide if acceptable in render path. S2,S3 covered; S1 data side only.
+- L5 (T2 done): delegated writer. planet_sphere.rs: both call sites use shade_disc_halfblock via paint_half_block ('▀' fg=upper/bg=lower; '▄' when only the lower subpixel is on-disc — accepted deviation, avoids painting terminal default); clipped_cell() shared with paint(). Glyph path deleted: RAMP, ShadedCell, shade_disc, ramp_step, lit_step, modulate + dead tests; kept lambert/is_rim/sun_* (callers in halfblock.rs / public API). ui.rs test helpers: contains_half_block, lane_cells (rotation now shows only as color), lane_light palette-normalized. Parent fixed dangling doc link in halfblock.rs:74 inline. Evidence (parent run): cargo test 321+2 ok, clippy -D warnings ok, fmt --check ok; rg RAMP|ShadedCell|shade_disc only doc text. S1,S3-S6 covered (S2 via T1 data + gradient tests).
 - L3 (diagnosis): pixelation comes from `RAMP: ['·','░','▒','▓','█']` in
   `src/tui/planets/lighting.rs` (5 quantized glyph steps). Palette already has
   `Rgb` (`src/tui/planets/palette.rs`). Renderer: `planet_sphere.rs` (1273

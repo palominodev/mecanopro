@@ -15,10 +15,7 @@ pub mod surface;
 
 pub use config::{Archetype, PLANET_CONFIGS, PlanetConfig};
 pub use halfblock::{HalfBlockCell, SubpixelDisc, shade_disc_halfblock};
-pub use lighting::{
-    RAMP, ShadedCell, SunDir, is_rim, lambert, lit_step, ramp_step, shade_disc, sun_az_el,
-    sun_for_status, sun_from_az_el,
-};
+pub use lighting::{SunDir, is_rim, lambert, sun_az_el, sun_for_status, sun_from_az_el};
 pub use palette::{Palette, Rgb, TIER_PALETTES, lerp, night};
 pub use rotation::rotation_phase;
 pub use sphere::{CELL_ASPECT, SphereSample, Vec3, disc_cols, sample_sphere};

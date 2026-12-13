@@ -1040,34 +1040,41 @@ mod tests {
         PlanetStatus, SessionKind, SessionRecord, SessionSummary, UserProgress,
     };
     use crate::tui::planet_layout::{PLANET_CARD_WIDTH, SHIP_GUTTER_HEIGHT, planet_at};
-    use crate::tui::planets::RAMP;
+    use ratatui::style::Color;
     use ratatui::{Terminal, backend::TestBackend};
     use std::time::Duration;
 
-    /// True when `symbols` contains at least one sphere ramp glyph
-    /// (`·░▒▓█`) — the map-card lane contract painted by
+    /// True when `symbols` contains at least one half-block disc glyph
+    /// (`▀`/`▄`) — the map-card lane contract painted by
     /// [`crate::tui::components::render_map_card`].
-    fn contains_ramp_glyph(symbols: &str) -> bool {
-        RAMP.iter().any(|ramp| symbols.contains(*ramp))
+    fn contains_half_block(symbols: &str) -> bool {
+        symbols.contains('▀') || symbols.contains('▄')
     }
 
-    /// Counts cells painted with the bright half of the shading ramp
-    /// (steps 2–4, the day-lit cells): the day region a Conquered sun
-    /// lights up on a card's lane.
-    fn count_bright_ramp_cells(buffer: &ratatui::buffer::Buffer, rect: Rect) -> usize {
-        let bright: &[char] = &RAMP[2..];
-        let mut count = 0;
+    /// Light shown by tier `tier`'s sphere inside `rect`: the truecolor
+    /// channel sum over the fg and bg of its half-block cells, divided by
+    /// the brightness of the tier's own palette (mean of its two tones),
+    /// so cards with brighter or darker palettes compare fairly.
+    fn lane_light(buffer: &ratatui::buffer::Buffer, rect: Rect, tier: usize) -> f64 {
+        let channel_sum = |color: Color| match color {
+            Color::Rgb(r, g, b) => r as u32 + g as u32 + b as u32,
+            _ => 0,
+        };
+        let palette = crate::tui::planets::TIER_PALETTES[tier];
+        let tone_sum = |c: crate::tui::planets::Rgb| c.r as u32 + c.g as u32 + c.b as u32;
+        let palette_brightness =
+            f64::from(tone_sum(palette.primary) + tone_sum(palette.secondary)) / 2.0;
+        let mut total = 0;
         for y in rect.y..rect.y + rect.height {
             for x in rect.x..rect.x + rect.width {
-                if let Some(cell) = buffer.cell(ratatui::layout::Position::new(x, y)) {
-                    let symbol = cell.symbol();
-                    if bright.iter().any(|ramp| symbol.contains(*ramp)) {
-                        count += 1;
-                    }
+                if let Some(cell) = buffer.cell(ratatui::layout::Position::new(x, y))
+                    && contains_half_block(cell.symbol())
+                {
+                    total += channel_sum(cell.fg) + channel_sum(cell.bg);
                 }
             }
         }
-        count
+        f64::from(total) / palette_brightness
     }
 
     /// Renders `app` into a `width x height` `TestBackend` buffer and returns
@@ -1083,6 +1090,15 @@ mod tests {
             .content()
             .iter()
             .map(|cell| cell.symbol())
+            .collect()
+    }
+
+    /// Every cell (glyph + fg + bg) inside `rect`, row-major: half-block
+    /// shading changes in color, so frame diffs compare whole cells.
+    fn lane_cells(buffer: &ratatui::buffer::Buffer, rect: Rect) -> Vec<ratatui::buffer::Cell> {
+        (rect.y..rect.y + rect.height)
+            .flat_map(|y| (rect.x..rect.x + rect.width).map(move |x| (x, y)))
+            .filter_map(|(x, y)| buffer.cell(ratatui::layout::Position::new(x, y)).cloned())
             .collect()
     }
 
@@ -1213,11 +1229,11 @@ mod tests {
             // D8 stacked anatomy: the info lines below the lane carry the
             // full badge text again (the card-wide info block replaced the
             // Batch-A 2-column side sliver that clipped it). The lane
-            // itself paints the ray-cast sphere: ramp glyphs only.
+            // itself paints the ray-cast sphere: half-block cells only.
             let lane = rect_symbols(buffer, sprite_lane(*card));
             assert!(
-                contains_ramp_glyph(&lane),
-                "card {i} lane must paint sphere ramp glyphs (·░▒▓█): '{lane}'"
+                contains_half_block(&lane),
+                "card {i} lane must paint half-block sphere cells (▀/▄): '{lane}'"
             );
         }
     }
@@ -1329,7 +1345,7 @@ mod tests {
         let map = map_body_area(Rect::new(0, 0, 120, 40));
         let gutter = ship_gutter(map);
         let mut ship_cells = 0usize;
-        // █ is also ramp step 4 of the sphere lanes below the gutter, so
+        // █ is also a ship body glyph shared with other chrome, so
         // ship detection matches the ship-exclusive ◄/► glyphs only.
         for y in map.y..map.y + map.height {
             for x in map.x..map.x + map.width {
@@ -1409,7 +1425,7 @@ mod tests {
                 let row_symbols =
                     rect_symbols(buffer, Rect::new(lane.x, lane.y + row, lane.width, 1));
                 assert!(
-                    contains_ramp_glyph(&row_symbols),
+                    contains_half_block(&row_symbols),
                     "card {i} sphere must reach the lane's {label} row: '{row_symbols}'"
                 );
             }
@@ -1421,7 +1437,7 @@ mod tests {
         // Cards are chrome-free across their FULL stacked extent: no
         // retro-block corner glyphs inside any visible card, and the info
         // rows below each sprite lane must carry text. The ray-cast sphere
-        // paints only ramp glyphs, so double-line box chrome (the legacy
+        // paints only half blocks, so double-line box chrome (the legacy
         // tier-4 sprite art) is banned alongside the rounded-block chrome.
         let mut app = App::new();
         app.user_progress = UserProgress::default();
@@ -1501,10 +1517,12 @@ mod tests {
                 // archetype below. Design gap recorded for sdd-verify.
                 continue;
             }
-            let a = rect_symbols(&before, sprite_lane(*card));
-            let b = rect_symbols(&after, sprite_lane(*card));
+            // Half-block shading rotates in color, so compare whole
+            // cells (glyph + fg + bg), not just symbols.
+            let lane = sprite_lane(*card);
             assert_ne!(
-                a, b,
+                lane_cells(&before, lane),
+                lane_cells(&after, lane),
                 "tier {i} sphere lane must rotate after 1600ms of mission time"
             );
         }
@@ -1543,12 +1561,12 @@ mod tests {
             }
             let frozen = rect_symbols(&before, sprite_lane(*card));
             assert!(
-                contains_ramp_glyph(&frozen),
-                "tier {i} frozen sphere must still draw ramp glyphs: '{frozen}'"
+                contains_half_block(&frozen),
+                "tier {i} frozen sphere must still draw half blocks: '{frozen}'"
             );
             assert_eq!(
-                frozen,
-                rect_symbols(&after, sprite_lane(*card)),
+                lane_cells(&before, sprite_lane(*card)),
+                lane_cells(&after, sprite_lane(*card)),
                 "tier {i} sphere lane must stay frozen at the t=0 phase"
             );
         }
@@ -1625,8 +1643,8 @@ mod tests {
     #[test]
     fn mainmenu_renders_sphere_lane_for_every_tier() {
         // The band window pans with the selection, so driving `selected`
-        // through every tier proves each tier's sphere lane renders ramp
-        // glyphs (each tier's own palette + surface archetype).
+        // through every tier proves each tier's sphere lane renders half-block
+        // cells (each tier's own palette + surface archetype).
         let map = map_body_area(Rect::new(0, 0, 120, 40));
         for sel in 0..crate::tui::planet_layout::PLANET_COUNT {
             let mut app = App::new();
@@ -1644,8 +1662,8 @@ mod tests {
             );
             let lane = rect_symbols(buffer, sprite_lane(card));
             assert!(
-                contains_ramp_glyph(&lane),
-                "tier {sel} sphere lane must render ramp glyphs: '{lane}'"
+                contains_half_block(&lane),
+                "tier {sel} sphere lane must render half blocks: '{lane}'"
             );
         }
     }
@@ -1703,7 +1721,7 @@ mod tests {
         let map = map_body_area(Rect::new(0, 0, 120, 40));
         let lane_bottom = map.y + SHIP_GUTTER_HEIGHT;
         let mut ship_min_x: Option<u16> = None;
-        // █ doubles as the sphere lanes' top ramp step, so the travelling
+        // █ is not ship-exclusive, so the travelling
         // ship is detected by its exclusive ◄/► bow/stern glyphs.
         for y in map.y..map.y + map.height {
             for x in map.x..map.x + map.width {
@@ -1942,8 +1960,8 @@ mod tests {
         // The legacy docked sprite breathed at a slower frame period (D5);
         // the ray-cast sphere replaces that mechanism with each tier's
         // fixed config rotation period. What must survive docking is the
-        // sphere itself: the selected card's lane keeps painting ramp
-        // glyphs underneath the docked ship (the ship's 3-row sprite at
+        // sphere itself: the selected card's lane keeps painting half
+        // blocks underneath the docked ship (the ship's 3-row sprite at
         // most covers rows card.y-2..=card.y+1, so lane rows from y+2
         // down are always ship-free).
         let mut app = App::new();
@@ -1968,7 +1986,7 @@ mod tests {
             Rect::new(lane.x, lane.y + 2, lane.width, lane.height - 2),
         );
         assert!(
-            contains_ramp_glyph(&below_ship),
+            contains_half_block(&below_ship),
             "docked planet must keep painting its sphere below the ship: '{below_ship}'"
         );
     }
@@ -1995,7 +2013,7 @@ mod tests {
         );
 
         // Planet lanes: each visible card's lane paints ray-cast sphere
-        // ramp glyphs (80×24 fits ~3 cards).
+        // half blocks (80×24 fits ~3 cards).
         let backend = TestBackend::new(80, 24);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal.draw(|f| render(f, &app)).unwrap();
@@ -2007,8 +2025,8 @@ mod tests {
             }
             let lane = rect_symbols(buffer, sprite_lane(*card));
             assert!(
-                contains_ramp_glyph(&lane),
-                "80x24 card {i} lane must paint sphere ramp glyphs: '{lane}'"
+                contains_half_block(&lane),
+                "80x24 card {i} lane must paint half-block sphere cells: '{lane}'"
             );
         }
     }
@@ -2072,7 +2090,7 @@ mod tests {
         // Integration (three-step flow + status-as-lighting): pass a
         // lesson through the real engine, return to the galaxy map, and
         // the passed tier's card must render Conquered lighting — more
-        // day-lit ramp cells than its pre-session Current look, and
+        // sphere light than its pre-session Current look, and
         // strictly brighter than any still-Unexplored tier's night card.
         let mut app = App::new();
         app.user_progress = UserProgress::default();
@@ -2091,10 +2109,10 @@ mod tests {
         let backend = TestBackend::new(120, 40);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal.draw(|f| render(f, &app)).unwrap();
-        let bright_before = count_bright_ramp_cells(terminal.backend().buffer(), tier1_lane);
+        let bright_before = lane_light(terminal.backend().buffer(), tier1_lane, 0);
         assert!(
-            bright_before >= 1,
-            "fixture premise: the Current dawn crescent must already light some day cells ({bright_before})"
+            bright_before > 0.0,
+            "fixture premise: the Current dawn crescent must already show some light ({bright_before})"
         );
 
         // Pass Tier1's first lesson through the real flow: three-step
@@ -2124,19 +2142,19 @@ mod tests {
 
         terminal.draw(|f| render(f, &app)).unwrap();
         let buffer = terminal.backend().buffer();
-        let bright_after = count_bright_ramp_cells(buffer, tier1_lane);
-        let tier3_bright = count_bright_ramp_cells(buffer, tier3_lane);
+        let bright_after = lane_light(buffer, tier1_lane, 0);
+        let tier3_bright = lane_light(buffer, tier3_lane, 2);
 
         assert!(
             bright_after > bright_before,
-            "the Conquered relight must add day-lit cells to the passed card (before {bright_before}, after {bright_after})"
+            "the Conquered relight must add light to the passed card (before {bright_before}, after {bright_after})"
         );
         assert!(
             bright_after > tier3_bright,
             "the conquered card must out-shine a still-Unexplored night card ({bright_after} vs {tier3_bright})"
         );
         assert!(
-            contains_ramp_glyph(&rect_symbols(buffer, tier1_lane)),
+            contains_half_block(&rect_symbols(buffer, tier1_lane)),
             "the relit card must keep painting its sphere"
         );
     }
