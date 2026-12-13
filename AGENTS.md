@@ -112,6 +112,10 @@ Handling Spanish text in terminal Rust requires specific crates and handling:
   - `test(metrics): ...`
   - `docs: ...`
 
+### 4.4 Git Worktrees
+- Create every worktree inside the project at `.worktree/<branch-slug>/` (for example `git worktree add -b feat/foo .worktree/foo master`). Never create worktrees outside the project directory.
+- `.worktree/` is git-ignored; do not commit its contents.
+
 ## 5. Build, Test & Deploy
 
 Canonical commands (run from the project root):
