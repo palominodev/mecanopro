@@ -13,21 +13,62 @@ else
     DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/mecanopro"
 fi
 
+# Game palette (24-bit ANSI). Always emitted, with or without a TTY (S7).
+BLUE=$'\033[38;2;122;162;247m'   # Laser Blue
+PURPLE=$'\033[38;2;187;154;247m' # Nebula Purple
+CYAN=$'\033[38;2;0;240;255m'     # Hyper Cyan
+GREEN=$'\033[38;2;57;255;20m'    # Plasma Green
+GOLD=$'\033[38;2;255;215;0m'     # Solar Gold
+RED=$'\033[38;2;255;85;85m'
+BOLD=$'\033[1m'
+RESET=$'\033[0m'
+
 usage() {
     cat <<EOF
-Usage: ./install.sh [OPTIONS]
+Uso: ./install.sh [OPCIONES]
 
-Install or uninstall MecanoPro (the binary goes to $BIN_DIR).
-With no action flag, shows a menu when run in a terminal; otherwise installs.
+Instala o desinstala la nave MecanoPro (el binario va a $BIN_DIR).
+Sin opción de acción, en una terminal muestra el menú de COMANDO CENTRAL;
+si no hay terminal, instala.
 
-Options:
-  --install     Install MecanoPro (reinstall/update if already installed)
-  --uninstall   Uninstall MecanoPro (saved progress is kept by default)
-  --purge       With --uninstall: also delete saved progress without asking
-  -y, --yes     Answer yes to confirmations (reinstall; keeps progress)
-  -h, --help    Show this help and exit
+Opciones:
+  --install     Instalar MecanoPro (reinstala/actualiza si ya está instalada)
+  --uninstall   Desinstalar MecanoPro (el progreso guardado se conserva)
+  --purge       Con --uninstall: borra también el progreso guardado sin preguntar
+  -y, --yes     Responder sí a las confirmaciones (reinstala; conserva el progreso)
+  -h, --help    Mostrar esta ayuda y salir
 EOF
 }
+
+banner() {
+    printf '%s\n' \
+        "" \
+        "${BLUE}        ▄▄███▄▄${RESET}" \
+        "${BLUE}      ▄█${CYAN}▀▀${BLUE}███${CYAN}▀▀${BLUE}█▄${RESET}" \
+        "${BLUE}      ▀▀▀${PURPLE}▄█▄${BLUE}▀▀▀${RESET}" \
+        "${GOLD}        ▀ ▀ ▀${RESET}" \
+        "${BOLD}${PURPLE}      MECANOPRO${RESET}" \
+        "${CYAN}  :: COMANDO CENTRAL ::${RESET}" \
+        ""
+}
+
+step() { printf '%s▸%s %s\n' "$CYAN" "$RESET" "$1"; }
+ok() { printf '  %s✔%s %s\n' "$GREEN" "$RESET" "$1"; }
+warn() { printf '  %s⚠%s %s\n' "$GOLD" "$RESET" "$1"; }
+fail() { printf '%s✖%s %s\n' "$RED" "$RESET" "$1" >&2; }
+
+# fly "pad1 pad2 ..." -> draws the rocket at each padding on one line (≤ 0.6 s).
+fly() {
+    local pad
+    for pad in $1; do
+        printf '\r%s%*s🚀%s%*s' "$GOLD" "$pad" "" "$RESET" 12 ""
+        sleep 0.1
+    done
+    printf '\n'
+}
+
+takeoff() { fly "0 4 8 12 16"; }
+landing() { fly "16 12 8 4 0"; }
 
 ACTION=""
 PURGE=0
@@ -36,7 +77,7 @@ for arg in "$@"; do
     case "$arg" in
         --install | --uninstall)
             if [ -n "$ACTION" ] && [ "$ACTION" != "${arg#--}" ]; then
-                echo "Choose only one of --install or --uninstall" >&2
+                fail "Elige solo una opción: --install o --uninstall"
                 usage >&2
                 exit 2
             fi
@@ -49,7 +90,7 @@ for arg in "$@"; do
             exit 0
             ;;
         *)
-            echo "Unknown option: $arg" >&2
+            fail "Opción desconocida: $arg"
             usage >&2
             exit 2
             ;;
@@ -57,7 +98,7 @@ for arg in "$@"; do
 done
 
 if [ "$PURGE" -eq 1 ] && [ "$ACTION" != "uninstall" ]; then
-    echo "--purge only works with --uninstall" >&2
+    fail "--purge solo funciona con --uninstall"
     usage >&2
     exit 2
 fi
@@ -70,19 +111,19 @@ fi
 # ask "question" -> 0 for yes, 1 for no (default No). Only call when interactive.
 ask() {
     local answer=""
-    printf '%s [y/N] ' "$1"
+    printf '%s?%s %s [s/N] ' "$PURPLE" "$RESET" "$1"
     read -r answer </dev/tty || answer=""
     case "$answer" in
-        y | Y | yes | YES | Yes) return 0 ;;
+        s | S | si | SI | Si | sí | Sí | SÍ | y | Y | yes | YES | Yes) return 0 ;;
         *) return 1 ;;
     esac
 }
 
 print_rustup_help() {
-    echo "Error: cargo was not found. MecanoPro needs Rust (1.85 or newer)." >&2
-    echo "Install Rust with rustup:" >&2
+    fail "No se encontró cargo. La nave MecanoPro necesita el motor Rust (1.85 o más reciente)."
+    echo "  Instala Rust con rustup:" >&2
     echo "  $RUSTUP_CMD" >&2
-    echo "Then open a new terminal (or run: . \"\$HOME/.cargo/env\") and run ./install.sh again." >&2
+    echo "  Luego abre una terminal nueva (o ejecuta: . \"\$HOME/.cargo/env\") y vuelve a ejecutar ./install.sh." >&2
 }
 
 installed_version() {
@@ -105,13 +146,14 @@ source_version() {
             return 0
         fi
     done <"$REPO_DIR/Cargo.toml"
-    echo "unknown"
+    echo "desconocida"
 }
 
 do_install() {
+    step "Escaneando sistemas de la nave…"
     if ! command -v cargo >/dev/null 2>&1; then
         print_rustup_help
-        if [ "$INTERACTIVE" -eq 1 ] && ask "Run the rustup installer now?"; then
+        if [ "$INTERACTIVE" -eq 1 ] && ask "¿Ejecutar ahora el instalador de rustup?"; then
             bash -c "$RUSTUP_CMD"
             export PATH="$BIN_DIR:$PATH"
         fi
@@ -119,49 +161,53 @@ do_install() {
             exit 1
         fi
     fi
+    ok "Motor Rust detectado"
 
     local installed src
     installed="$(installed_version)"
     src="$(source_version)"
     local force=()
     if [ -n "$installed" ]; then
-        echo "MecanoPro v$installed is already installed (source version: v$src)."
+        warn "La nave MecanoPro v$installed ya está en el hangar (versión del código fuente: v$src)."
         if [ "$YES" -eq 1 ]; then
-            echo "Reinstalling..."
+            step "Reensamblando la nave MecanoPro v$src… 🚀"
         elif [ "$INTERACTIVE" -eq 1 ]; then
-            if ! ask "Update/reinstall from source?"; then
-                echo "Cancelled. Nothing changed."
+            if ! ask "¿Actualizar/reinstalar desde el código fuente?"; then
+                ok "Misión cancelada. No se cambió nada."
                 exit 0
             fi
+            step "Reensamblando la nave MecanoPro v$src… 🚀"
         else
-            echo "Nothing changed. Run ./install.sh --install --yes to reinstall."
+            ok "No se cambió nada. Ejecuta ./install.sh --install --yes para reinstalar."
             exit 0
         fi
         force=(--force)
     else
-        echo "Installing MecanoPro v$src..."
+        step "Ensamblando la nave MecanoPro v$src… 🚀"
     fi
 
     cargo install --path "$REPO_DIR" --locked ${force[@]+"${force[@]}"}
 
     if [ ! -x "$BIN_PATH" ]; then
-        echo "Error: install finished but $BIN_PATH is missing or not executable." >&2
+        fail "La instalación terminó, pero $BIN_PATH no existe o no es ejecutable."
         exit 1
     fi
-    echo "Installed: $BIN_PATH"
+    takeoff
+    ok "Despegue completo. La nave quedó en $BIN_PATH"
 
     case ":$PATH:" in
         *":$BIN_DIR:"*)
-            echo "Run it with: mecanopro"
+            ok "Lánzala con: mecanopro"
             ;;
         *)
-            echo "Warning: $BIN_DIR is not in your PATH. Add this line to ~/.bashrc or ~/.zshrc:"
-            echo "  export PATH=\"$BIN_DIR:\$PATH\""
+            warn "$BIN_DIR no está en tu PATH. Agrega esta línea a ~/.bashrc o ~/.zshrc:"
+            echo "    export PATH=\"$BIN_DIR:\$PATH\""
             ;;
     esac
 }
 
 do_uninstall() {
+    step "Escaneando sistemas de la nave…"
     if ! command -v cargo >/dev/null 2>&1; then
         print_rustup_help
         exit 1
@@ -170,41 +216,45 @@ do_uninstall() {
     local installed
     installed="$(installed_version)"
     if [ -z "$installed" ]; then
-        echo "MecanoPro is not installed. Nothing to uninstall."
+        ok "La nave MecanoPro no está en el hangar: no hay nada que desinstalar."
         exit 0
     fi
 
+    step "Iniciando descenso de la nave MecanoPro v$installed…"
     cargo uninstall mecanopro
-    echo "Uninstalled MecanoPro v$installed."
+    ok "Nave MecanoPro v$installed desmontada."
 
-    if [ ! -d "$DATA_DIR" ]; then
-        return 0
+    if [ -d "$DATA_DIR" ]; then
+        if [ "$PURGE" -eq 1 ]; then
+            rm -rf -- "$DATA_DIR"
+            ok "Progreso guardado eliminado: $DATA_DIR"
+        elif [ "$INTERACTIVE" -eq 1 ] && [ "$YES" -eq 0 ] && ask "¿Borrar el progreso guardado en $DATA_DIR?"; then
+            rm -rf -- "$DATA_DIR"
+            ok "Progreso guardado eliminado: $DATA_DIR"
+        else
+            ok "Progreso guardado conservado en $DATA_DIR"
+        fi
     fi
-    if [ "$PURGE" -eq 1 ]; then
-        rm -rf -- "$DATA_DIR"
-        echo "Deleted saved progress: $DATA_DIR"
-    elif [ "$INTERACTIVE" -eq 1 ] && [ "$YES" -eq 0 ] && ask "Delete saved progress in $DATA_DIR?"; then
-        rm -rf -- "$DATA_DIR"
-        echo "Deleted saved progress: $DATA_DIR"
-    else
-        echo "Saved progress kept in $DATA_DIR"
-    fi
+
+    landing
+    ok "Aterrizaje completo. La nave volvió al hangar"
 }
+
+banner
 
 if [ -z "$ACTION" ]; then
     if [ "$INTERACTIVE" -eq 1 ]; then
-        echo "MecanoPro installer"
-        echo "  1) Install"
-        echo "  2) Uninstall"
-        echo "  3) Exit"
-        printf 'Choose [1-3]: '
+        echo "  ${CYAN}1)${RESET} Instalar (despegar)"
+        echo "  ${CYAN}2)${RESET} Desinstalar (aterrizar)"
+        echo "  ${CYAN}3)${RESET} Salir"
+        printf '%s▸%s Elige [1-3]: ' "$CYAN" "$RESET"
         choice=""
         read -r choice </dev/tty || choice=""
         case "$choice" in
             1) ACTION="install" ;;
             2) ACTION="uninstall" ;;
             *)
-                echo "Bye."
+                ok "Fin de la transmisión. ¡Hasta pronto, piloto!"
                 exit 0
                 ;;
         esac

@@ -9,7 +9,9 @@ use tempfile::TempDir;
 
 /// Version the fake `cargo install --list` reports as installed.
 const FAKE_INSTALLED: &str = "0.0.9";
-const TOOLS: &[&str] = &["bash", "dirname", "uname", "cat", "rm", "mkdir", "chmod"];
+const TOOLS: &[&str] = &[
+    "bash", "dirname", "uname", "cat", "rm", "mkdir", "chmod", "sleep",
+];
 
 fn find_tool(name: &str) -> Option<PathBuf> {
     ["/usr/bin", "/bin", "/usr/local/bin"]
@@ -141,7 +143,29 @@ esac
     }
 }
 
+/// Output as plain text: ANSI escape sequences (`ESC [ ... final`) and `\r` removed.
 fn text(bytes: &[u8]) -> String {
+    let raw = String::from_utf8_lossy(bytes);
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\x1b' if chars.peek() == Some(&'[') => {
+                chars.next();
+                for c in chars.by_ref() {
+                    if ('@'..='~').contains(&c) {
+                        break;
+                    }
+                }
+            }
+            '\r' => {}
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn raw(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
@@ -164,10 +188,13 @@ fn fresh_install_without_tty_runs_cargo_install() {
     assert!(is_executable(&env.bin()));
     let stdout = text(&out.stdout);
     assert!(stdout.contains(&format!(
-        "Installing MecanoPro v{}",
+        "Ensamblando la nave MecanoPro v{}",
         env!("CARGO_PKG_VERSION")
     )));
-    assert!(stdout.contains(&format!("Installed: {}", env.bin().display())));
+    assert!(stdout.contains(&format!(
+        "Despegue completo. La nave quedó en {}",
+        env.bin().display()
+    )));
 }
 
 #[test]
@@ -182,7 +209,7 @@ fn reinstall_with_yes_uses_force_and_shows_versions() {
         format!("install --list\ninstall --path {repo} --locked --force\n")
     );
     assert!(text(&out.stdout).contains(&format!(
-        "MecanoPro v{FAKE_INSTALLED} is already installed (source version: v{}).",
+        "La nave MecanoPro v{FAKE_INSTALLED} ya está en el hangar (versión del código fuente: v{}).",
         env!("CARGO_PKG_VERSION")
     )));
     assert!(is_executable(&env.bin()));
@@ -195,7 +222,7 @@ fn missing_cargo_prints_rustup_instructions_and_fails() {
     let out = env.run_with_path(&path, &["--install", "--yes"]);
     assert_ne!(out.status.code(), Some(0));
     let stderr = text(&out.stderr);
-    assert!(stderr.contains("cargo was not found"), "{stderr}");
+    assert!(stderr.contains("No se encontró cargo"), "{stderr}");
     assert!(stderr.contains("curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"));
     assert_eq!(env.cargo_calls(), "");
     assert!(!env.bin().exists());
@@ -209,7 +236,7 @@ fn path_warning_only_when_cargo_bin_not_in_path() {
     assert_eq!(out.status.code(), Some(0));
     let stdout = text(&out.stdout);
     assert!(stdout.contains(&format!(
-        "Warning: {} is not in your PATH",
+        "⚠ {} no está en tu PATH",
         bin_dir.display()
     )));
     assert!(stdout.contains(&format!("export PATH=\"{}:$PATH\"", bin_dir.display())));
@@ -218,7 +245,8 @@ fn path_warning_only_when_cargo_bin_not_in_path() {
     let out = env.run_with_path(&in_path, &["--install", "--yes"]);
     assert_eq!(out.status.code(), Some(0));
     let stdout = text(&out.stdout);
-    assert!(!stdout.contains("is not in your PATH"), "{stdout}");
+    assert!(!stdout.contains("no está en tu PATH"), "{stdout}");
+    assert!(stdout.contains("Lánzala con: mecanopro"), "{stdout}");
     assert!(!stdout.contains("export PATH="));
 }
 
@@ -233,7 +261,9 @@ fn uninstall_with_yes_removes_binary_and_keeps_progress() {
     assert_eq!(env.cargo_calls(), "install --list\nuninstall mecanopro\n");
     assert!(!env.bin().exists());
     assert!(env.progress_dir().join("progress.json").exists());
-    assert!(text(&out.stdout).contains("Saved progress kept in"));
+    let stdout = text(&out.stdout);
+    assert!(stdout.contains("Aterrizaje completo. La nave volvió al hangar"), "{stdout}");
+    assert!(stdout.contains("Progreso guardado conservado en"), "{stdout}");
 }
 
 #[test]
@@ -246,7 +276,7 @@ fn uninstall_with_purge_deletes_progress() {
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     assert!(!env.bin().exists());
     assert!(!env.progress_dir().exists());
-    assert!(text(&out.stdout).contains("Deleted saved progress"));
+    assert!(text(&out.stdout).contains("Progreso guardado eliminado"));
 }
 
 #[test]
@@ -255,7 +285,10 @@ fn uninstall_when_not_installed_is_a_no_op() {
     fs::create_dir_all(env.progress_dir()).expect("progress dir");
     let out = env.run(&["--uninstall", "--purge"]);
     assert_eq!(out.status.code(), Some(0));
-    assert!(text(&out.stdout).contains("MecanoPro is not installed. Nothing to uninstall."));
+    assert!(
+        text(&out.stdout)
+            .contains("La nave MecanoPro no está en el hangar: no hay nada que desinstalar.")
+    );
     assert_eq!(env.cargo_calls(), "install --list\n");
     assert!(env.progress_dir().exists());
 }
@@ -266,8 +299,8 @@ fn unknown_flag_prints_usage_and_exits_2() {
     let out = env.run(&["--bogus"]);
     assert_eq!(out.status.code(), Some(2));
     let stderr = text(&out.stderr);
-    assert!(stderr.contains("Unknown option: --bogus"));
-    assert!(stderr.contains("Usage: ./install.sh"));
+    assert!(stderr.contains("Opción desconocida: --bogus"));
+    assert!(stderr.contains("Uso: ./install.sh"));
     assert_eq!(text(&out.stdout), "");
     assert_eq!(env.cargo_calls(), "");
 }
@@ -279,7 +312,7 @@ fn help_lists_every_flag() {
     assert_eq!(out.status.code(), Some(0));
     let stdout = text(&out.stdout);
     for flag in [
-        "Usage:",
+        "Uso:",
         "--install",
         "--uninstall",
         "--purge",
@@ -298,8 +331,8 @@ fn purge_without_uninstall_is_rejected() {
     let Some(env) = Env::new() else { return };
     let out = env.run(&["--purge"]);
     assert_eq!(out.status.code(), Some(2));
-    assert!(text(&out.stderr).contains("--purge only works with --uninstall"));
-    assert!(text(&out.stderr).contains("Usage: ./install.sh"));
+    assert!(text(&out.stderr).contains("--purge solo funciona con --uninstall"));
+    assert!(text(&out.stderr).contains("Uso: ./install.sh"));
     assert_eq!(env.cargo_calls(), "");
     assert!(!env.bin().exists());
 }
@@ -309,7 +342,7 @@ fn conflicting_actions_are_rejected() {
     let Some(env) = Env::new() else { return };
     let out = env.run(&["--install", "--uninstall"]);
     assert_eq!(out.status.code(), Some(2));
-    assert!(text(&out.stderr).contains("Choose only one of --install or --uninstall"));
+    assert!(text(&out.stderr).contains("Elige solo una opción: --install o --uninstall"));
     assert_eq!(env.cargo_calls(), "");
     assert!(!env.bin().exists());
 }
@@ -326,6 +359,30 @@ fn uninstall_detects_registry_install_without_source_path() {
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     assert!(env.cargo_calls().contains("uninstall mecanopro"));
     assert!(!env.bin().exists());
+}
+
+#[test]
+fn install_without_tty_prints_colored_banner() {
+    let Some(env) = Env::new() else { return };
+    let out = env.run(&["--install"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let stdout = raw(&out.stdout);
+    assert!(stdout.contains("\x1b[38;2;"), "{stdout}");
+    assert!(stdout.contains("MECANOPRO"), "{stdout}");
+    assert!(text(&out.stdout).contains(":: COMANDO CENTRAL ::"));
+}
+
+#[test]
+fn help_starts_with_usage_and_has_no_banner() {
+    let Some(env) = Env::new() else { return };
+    let out = env.run(&["--help"]);
+    assert_eq!(out.status.code(), Some(0));
+    let stdout = raw(&out.stdout);
+    assert!(stdout.starts_with("Uso: ./install.sh"), "{stdout}");
+    assert!(!stdout.contains("MECANOPRO"), "{stdout}");
+    assert!(!stdout.contains("COMANDO CENTRAL ::"), "{stdout}");
+    assert!(!stdout.contains('\x1b'), "{stdout}");
+    assert_eq!(text(&out.stderr), "");
 }
 
 #[test]

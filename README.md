@@ -121,7 +121,7 @@ cd mecanopro
 ./install.sh
 ```
 
-The script checks for Rust, detects a previous install (and offers to update it), and warns if Cargo's bin directory is missing from your `PATH`. Run `./install.sh --help` for all options. To install manually instead: `cargo install --path .`
+The script checks for Rust, detects a previous install (and offers to update it), and warns if Cargo's bin directory is missing from your `PATH`. Run `./install.sh --help` for all options. The installer speaks Spanish with the game's ship theme (banner, colors and a takeoff/landing animation). To install manually instead: `cargo install --path .`
 
 This puts the `mecanopro` binary in `~/.cargo/bin`, so you can launch it from anywhere:
 
