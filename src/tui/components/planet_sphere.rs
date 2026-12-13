@@ -13,10 +13,12 @@
 use std::time::Duration;
 
 use crate::core::model::PlanetStatus;
+use crate::tui::animation::{FLICKER, Facing};
 use crate::tui::planets::{
     CELL_ASPECT, HalfBlockCell, PLANET_CONFIGS, Rgb, disc_cols, rotation_phase,
     shade_disc_halfblock,
 };
+use crate::tui::ship_sprite::{SHIP_WIDTH, plume_cells, ship_cells};
 use crate::tui::theme::Theme;
 
 use ratatui::Frame;
@@ -131,6 +133,13 @@ const HORIZONTAL_MARGIN: u16 = 2 * MOON_ORBIT as u16 * CELL_ASPECT;
 const MOON_ORBIT: i32 = 6;
 const MOON_SQUASH: f32 = 0.5;
 
+/// The orbiting ship flies at horizontal radius
+/// `Rx + SHIP_ORBIT * CELL_ASPECT` (inside the moon's orbit) and at
+/// vertical radius `Ry * SHIP_SQUASH`, so its near pass crosses the disc
+/// slightly below the equator.
+const SHIP_ORBIT: i32 = 3;
+const SHIP_SQUASH: f32 = 0.35;
+
 /// Number of dotted orbit-trace samples around the ellipse.
 const TRACE_SAMPLES: usize = 24;
 
@@ -144,9 +153,14 @@ const TRACE_SAMPLES: usize = 24;
 /// the ring band spans `+-(Rx + 4*CELL_ASPECT)` columns around the
 /// equator with a Cassini division gap, its west arc passing in front of
 /// the disc and its east arc behind it; the moon orbits outside the disc
-/// on a squashed ellipse, occluded on the far side. Every glyph is a
-/// direct buffer write, clipped to `area`, so degenerate sizes never
-/// panic.
+/// on a squashed ellipse, occluded on the far side. When `orbit` is
+/// `Some(progress)` the ship sprite flies one orbit around the disc
+/// (starting west, crossing in front below the equator, returning behind
+/// it), facing its direction of travel and hidden where it passes behind
+/// the disc. Every glyph is a direct buffer write, clipped to `area`, so
+/// degenerate sizes never panic.
+// The eighth argument (`orbit`) is the settled design's signature.
+#[allow(clippy::too_many_arguments)]
 pub fn render_observatory(
     f: &mut Frame,
     area: Rect,
@@ -155,6 +169,7 @@ pub fn render_observatory(
     status: PlanetStatus,
     t: Duration,
     reduced_motion: bool,
+    orbit: Option<f32>,
 ) {
     let Some(cfg) = PLANET_CONFIGS.get(tier_idx) else {
         return;
@@ -251,6 +266,45 @@ pub fn render_observatory(
     let moon_behind = moon_theta.sin() > 0.0;
     if !(moon_behind && in_disc(moon_x - cx, moon_y - cy, cols, rows)) {
         paint(buf, canvas, moon_x, moon_y, '☾', Theme::TEXT);
+    }
+
+    // 4b. The orbiting ship: hidden where it overlaps the disc on the far
+    //     half of its orbit, painted over the disc on the near half.
+    if let Some(progress) = orbit {
+        let theta = std::f32::consts::PI + std::f32::consts::TAU * progress;
+        let ship_orbit_x = radius_x as f32 + (SHIP_ORBIT * CELL_ASPECT as i32) as f32;
+        let ship_orbit_y = radius_y as f32 * SHIP_SQUASH;
+        let sx = cx + (ship_orbit_x * theta.cos()).round() as i32;
+        let sy = cy - (ship_orbit_y * theta.sin()).round() as i32;
+        let (left, top) = (sx - 5, sy - 1);
+        let behind = theta.sin() > 0.0;
+        let facing = if progress < 0.5 {
+            Facing::Right
+        } else {
+            Facing::Left
+        };
+        let frame = ((t.as_millis() / FLICKER.as_millis()) % 2) as usize;
+
+        let mut paint_ship_cell = |x: i32, y: i32, half: &HalfBlockCell| {
+            if behind && in_disc(x - cx, y - cy, cols, rows) {
+                return;
+            }
+            if let Some(cell) = clipped_cell(buf, canvas, x, y) {
+                paint_half_block(cell, half);
+            }
+        };
+        for (row, cells) in ship_cells(facing, frame).iter().enumerate() {
+            for (col, half) in cells.iter().enumerate() {
+                paint_ship_cell(left + col as i32, top + row as i32, half);
+            }
+        }
+        for (i, half) in plume_cells(frame).iter().enumerate() {
+            let x = match facing {
+                Facing::Right => left - 1 - i as i32,
+                Facing::Left => left + SHIP_WIDTH as i32 + i as i32,
+            };
+            paint_ship_cell(x, top + 1, half);
+        }
     }
 
     // 5. Telemetry HUD.
@@ -402,9 +456,11 @@ fn clipped_cell(buf: &mut Buffer, area: Rect, x: i32, y: i32) -> Option<&mut Cel
 
 #[cfg(test)]
 mod tests {
-    use super::{MOON_PERIOD, render_map_card, render_observatory};
+    use super::{MOON_PERIOD, in_disc, render_map_card, render_observatory};
     use crate::core::model::PlanetStatus;
+    use crate::tui::planets::CELL_ASPECT;
     use crate::tui::planets::disc_cols;
+    use crate::tui::ship_sprite::{COCKPIT, PLUME_MAX, PLUME_NEAR};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::buffer::Buffer;
@@ -801,7 +857,9 @@ mod tests {
     ) -> Buffer {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal
-            .draw(|f| render_observatory(f, f.area(), tier_idx, name, status, t, reduced_motion))
+            .draw(|f| {
+                render_observatory(f, f.area(), tier_idx, name, status, t, reduced_motion, None)
+            })
             .unwrap();
         terminal.backend().buffer().clone()
     }
@@ -1092,6 +1150,7 @@ mod tests {
                     PlanetStatus::Conquered,
                     Duration::ZERO,
                     false,
+                    None,
                 )
             })
             .unwrap();
@@ -1127,6 +1186,7 @@ mod tests {
                     PlanetStatus::Unexplored,
                     Duration::ZERO,
                     false,
+                    None,
                 )
             })
             .unwrap();
@@ -1172,6 +1232,194 @@ mod tests {
                 "{width}x{height}: disc must span {expected_cols} columns (got {})",
                 x1 - x0 + 1
             );
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // Observatory orbiting ship
+    // -----------------------------------------------------------------
+
+    /// Orbit fixtures: a 120x40 frame, tier 0, Conquered, fixed `t`.
+    const ORBIT_W: u16 = 120;
+    const ORBIT_H: u16 = 40;
+
+    /// Renders the observatory at 120x40 with motion on and `orbit`.
+    fn draw_orbit(orbit: Option<f32>) -> Buffer {
+        let mut terminal = Terminal::new(TestBackend::new(ORBIT_W, ORBIT_H)).unwrap();
+        terminal
+            .draw(|f| {
+                render_observatory(
+                    f,
+                    f.area(),
+                    0,
+                    "CIMIENTOS",
+                    PlanetStatus::Conquered,
+                    Duration::ZERO,
+                    false,
+                    orbit,
+                )
+            })
+            .unwrap();
+        terminal.backend().buffer().clone()
+    }
+
+    /// Disc geometry `(cx, cy, cols, rows)`: the center from the canvas
+    /// (as `render_observatory` centers it) and the size from the painted
+    /// disc bounding box of an orbit-free frame.
+    fn orbit_geometry() -> (i32, i32, u16, u16) {
+        let (canvas, _) = observatory_regions(ORBIT_W, ORBIT_H);
+        let (x0, y0, x1, y1) = disc_bbox(&draw_orbit(None), canvas);
+        let cx = canvas.x as i32 + canvas.width as i32 / 2;
+        let cy = canvas.y as i32 + canvas.height as i32 / 2;
+        (cx, cy, x1 - x0 + 1, y1 - y0 + 1)
+    }
+
+    /// Positions of every cell whose fg or bg is exactly `color`.
+    fn cells_colored(buf: &Buffer, color: Color) -> Vec<(i32, i32)> {
+        let mut found = Vec::new();
+        for y in 0..buf.area.height {
+            for x in 0..buf.area.width {
+                let cell = buf.cell(Position::new(x, y)).unwrap();
+                if cell.fg == color || cell.bg == color {
+                    found.push((x as i32, y as i32));
+                }
+            }
+        }
+        found
+    }
+
+    /// Ship cells: painted with the sprite's exclusive cockpit tone.
+    fn ship_at(buf: &Buffer) -> Vec<(i32, i32)> {
+        cells_colored(buf, Color::Rgb(COCKPIT.r, COCKPIT.g, COCKPIT.b))
+    }
+
+    /// Plume cells: painted with the plume's near tone.
+    fn plume_at(buf: &Buffer) -> Vec<(i32, i32)> {
+        cells_colored(buf, Color::Rgb(PLUME_NEAR.r, PLUME_NEAR.g, PLUME_NEAR.b))
+    }
+
+    #[test]
+    fn no_orbit_paints_no_ship() {
+        let buf = draw_orbit(None);
+        assert!(ship_at(&buf).is_empty(), "no orbit, no ship cell");
+        assert!(plume_at(&buf).is_empty(), "no orbit, no plume cell");
+    }
+
+    #[test]
+    fn orbit_start_places_the_ship_left_of_the_disc() {
+        let (cx, _, cols, _) = orbit_geometry();
+        let radius_x = (cols / 2) as i32;
+        let ship = ship_at(&draw_orbit(Some(0.0)));
+        assert!(!ship.is_empty(), "the ship must paint at orbit start");
+        for (x, y) in ship {
+            assert!(
+                x < cx - radius_x,
+                "ship cell ({x},{y}) must sit left of the disc (x < {})",
+                cx - radius_x
+            );
+        }
+    }
+
+    #[test]
+    fn orbit_front_pass_paints_the_ship_over_the_disc() {
+        let (cx, cy, cols, rows) = orbit_geometry();
+        let ship = ship_at(&draw_orbit(Some(0.25)));
+        assert!(
+            !ship.is_empty(),
+            "the near-side ship must paint over the disc"
+        );
+        for (x, y) in ship {
+            assert!(
+                in_disc(x - cx, y - cy, cols, rows),
+                "front-pass ship cell ({x},{y}) must lie over the disc"
+            );
+            assert!(
+                y > cy,
+                "ship cell ({x},{y}) must pass below the equator {cy}"
+            );
+        }
+    }
+
+    #[test]
+    fn orbit_far_side_hides_the_ship_behind_the_disc() {
+        let buf = draw_orbit(Some(0.75));
+        assert!(ship_at(&buf).is_empty(), "far-side ship must be hidden");
+        assert!(plume_at(&buf).is_empty(), "far-side plume must be hidden");
+    }
+
+    #[test]
+    fn orbit_halfway_places_the_ship_right_of_the_disc() {
+        let (cx, _, cols, _) = orbit_geometry();
+        let radius_x = (cols / 2) as i32;
+        let ship = ship_at(&draw_orbit(Some(0.5)));
+        assert!(!ship.is_empty(), "the ship must paint halfway");
+        for (x, y) in ship {
+            assert!(
+                x > cx + radius_x,
+                "ship cell ({x},{y}) must sit right of the disc (x > {})",
+                cx + radius_x
+            );
+        }
+    }
+
+    #[test]
+    fn orbit_ship_faces_its_direction_of_travel() {
+        // Near half: moving right, the plume trails on the left.
+        let buf = draw_orbit(Some(0.1));
+        let (ship, plume) = (ship_at(&buf), plume_at(&buf));
+        assert!(
+            !ship.is_empty() && !plume.is_empty(),
+            "ship and plume at 0.1"
+        );
+        let ship_min = ship.iter().map(|p| p.0).min().unwrap();
+        assert!(
+            plume.iter().all(|p| p.0 < ship_min),
+            "moving right, plume {plume:?} must trail left of ship {ship:?}"
+        );
+
+        // Far half starts: moving left, the plume trails on the right.
+        let buf = draw_orbit(Some(0.5));
+        let (ship, plume) = (ship_at(&buf), plume_at(&buf));
+        assert!(
+            !ship.is_empty() && !plume.is_empty(),
+            "ship and plume at 0.5"
+        );
+        let ship_max = ship.iter().map(|p| p.0).max().unwrap();
+        assert!(
+            plume.iter().all(|p| p.0 > ship_max),
+            "moving left, plume {plume:?} must trail right of ship {ship:?}"
+        );
+    }
+
+    #[test]
+    fn orbit_leaves_planet_rings_moon_and_hud_in_place() {
+        let with_ship = draw_orbit(Some(0.0));
+        let without = draw_orbit(None);
+        assert!(
+            !ship_at(&with_ship).is_empty(),
+            "the ship must paint at orbit start"
+        );
+        // At progress 0 (theta = PI) the ship center sits on the equator
+        // at `cx - orbit_x`; its 11x3 box spans `center -5..=+5` by
+        // `-1..=+1`, extended by `PLUME_MAX + 1` columns on each side.
+        let (cx, cy, cols, _) = orbit_geometry();
+        let sx = cx - ((cols / 2) as i32 + 3 * CELL_ASPECT as i32);
+        let reach = PLUME_MAX as i32 + 1;
+        let (x_min, x_max) = (sx - 5 - reach, sx + 5 + reach);
+        let (y_min, y_max) = (cy - 1, cy + 1);
+        for y in 0..ORBIT_H {
+            for x in 0..ORBIT_W {
+                let (xi, yi) = (x as i32, y as i32);
+                if (x_min..=x_max).contains(&xi) && (y_min..=y_max).contains(&yi) {
+                    continue;
+                }
+                let pos = Position::new(x, y);
+                assert_eq!(
+                    with_ship.cell(pos),
+                    without.cell(pos),
+                    "cell ({x},{y}) outside the ship's box must not change"
+                );
+            }
         }
     }
 

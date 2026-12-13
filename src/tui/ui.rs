@@ -76,6 +76,7 @@ fn render_observatory_view(f: &mut Frame, app: &App) {
             tp.status,
             app.ship.total_elapsed(),
             app.reduced_motion,
+            app.orbit_progress(),
         );
     }
 }
@@ -2123,6 +2124,42 @@ mod tests {
         assert!(
             rendered.contains("CIMIENTOS"),
             "HUD must name the selected planet"
+        );
+    }
+
+    /// An app docked on tier 1 and opened into the observatory through
+    /// the public flow (confirm → dock → confirm), with `reduced_motion`
+    /// set explicitly.
+    fn observatory_app(reduced_motion: bool) -> App {
+        let mut app = App::new();
+        app.user_progress = UserProgress::default();
+        app.reduced_motion = reduced_motion;
+        app.selected_planet_index = Tier::Tier1Foundation.index();
+        app.ship.snap_to(app.selected_planet_index);
+        app.confirm_planet();
+        app.finish_ship_animation();
+        app.confirm_planet();
+        assert_eq!(app.current_view, CurrentView::Observatory);
+        app
+    }
+
+    #[test]
+    fn observatory_shows_the_orbiting_ship() {
+        let app = observatory_app(false);
+        let buffer = render_buffer(&app, 120, 40);
+        assert!(
+            !ship_cells_at(&buffer).is_empty(),
+            "the observatory must paint the orbiting ship"
+        );
+    }
+
+    #[test]
+    fn observatory_shows_no_ship_under_reduced_motion() {
+        let app = observatory_app(true);
+        let buffer = render_buffer(&app, 120, 40);
+        assert!(
+            ship_cells_at(&buffer).is_empty(),
+            "reduced motion keeps the frozen observatory without a ship"
         );
     }
 
