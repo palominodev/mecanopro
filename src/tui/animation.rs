@@ -16,6 +16,9 @@ pub const TRAVEL_MAX: Duration = Duration::from_millis(420);
 pub const DESCEND: Duration = Duration::from_millis(260);
 /// Duration of a [`ShipPhase::Ascending`] transition.
 pub const ASCEND: Duration = Duration::from_millis(200);
+/// Length of the observatory ship orbit: one full turn around the docked
+/// planet, after which the lesson list opens by itself.
+pub const ORBIT: Duration = Duration::from_millis(3000);
 /// Thruster flicker half-period; see [`ShipAnimation::frame_index`].
 pub const FLICKER: Duration = Duration::from_millis(120);
 /// Number of drawn frames per entry of the rollback sprite map

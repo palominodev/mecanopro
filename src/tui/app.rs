@@ -4,7 +4,7 @@ use crate::core::metrics::MetricsCalculator;
 use crate::core::model::{Lesson, SessionKind, SessionMetrics, SessionSummary, Tier, UserProgress};
 use crate::core::words::observations_from_text_strokes;
 use crate::storage::ProgressRepository;
-use crate::tui::animation::{ShipAnimation, ShipPhase};
+use crate::tui::animation::{ORBIT, ShipAnimation, ShipPhase};
 use crate::tui::planet_layout::{MenuRow, build_rows};
 use std::time::{Duration, Instant};
 
@@ -74,6 +74,9 @@ pub struct App {
     /// frame to 0, so nothing on screen animates.
     pub reduced_motion: bool,
     pub last_tick: Instant,
+    /// Time spent in the current observatory orbit; reset to zero each
+    /// time the view becomes [`CurrentView::Observatory`].
+    orbit_elapsed: Duration,
 }
 
 impl App {
@@ -112,6 +115,7 @@ impl App {
             ship: ShipAnimation::new(selected_planet_index),
             reduced_motion,
             last_tick: Instant::now(),
+            orbit_elapsed: Duration::ZERO,
         }
     }
 
@@ -130,10 +134,38 @@ impl App {
     /// `Instant::now()`. A descend that settles during the advance docks
     /// the ship (`docked = true`) without ever flipping the view (D2:
     /// auto-flip is gone; the map keeps rendering the docked ship).
+    /// While the observatory orbit runs, `dt` also advances it, and the
+    /// orbit's end opens the lesson list exactly as the observatory's
+    /// Enter does.
     pub fn advance_animation(&mut self, dt: Duration) {
         let was_descending = self.ship.phase() == ShipPhase::Descending;
         self.ship.advance(dt);
         self.settle_dock(was_descending);
+
+        if self.orbit_progress().is_some() {
+            self.orbit_elapsed += dt;
+            if self.orbit_elapsed >= ORBIT {
+                self.open_planet_lessons();
+            }
+        }
+    }
+
+    /// Fraction of the observatory ship orbit already flown, clamped to
+    /// `0.0..=1.0`. `None` outside [`CurrentView::Observatory`] and under
+    /// reduced motion (D10), where no orbit runs.
+    pub fn orbit_progress(&self) -> Option<f32> {
+        if self.current_view == CurrentView::Observatory && !self.reduced_motion {
+            Some((self.orbit_elapsed.as_secs_f32() / ORBIT.as_secs_f32()).clamp(0.0, 1.0))
+        } else {
+            None
+        }
+    }
+
+    /// The only way into [`CurrentView::Observatory`]: every entry restarts
+    /// the ship orbit from its beginning.
+    fn enter_observatory(&mut self) {
+        self.current_view = CurrentView::Observatory;
+        self.orbit_elapsed = Duration::ZERO;
     }
 
     /// Instantly finishes any in-flight ship animation (travel, descend, or
@@ -402,10 +434,12 @@ impl App {
     /// made while docked, opens the observatory (the dock holds — it is
     /// the docked view); the observatory's Enter then opens the lesson
     /// list. The view only ever flips through a confirm or the
-    /// observatory's keys, never as an animation side effect.
+    /// observatory's keys, never as an animation side effect — with one
+    /// exception: the end of the observatory ship orbit opens the lesson
+    /// list by itself (see [`Self::advance_animation`]).
     pub fn confirm_planet(&mut self) {
         if self.is_docked() {
-            self.current_view = CurrentView::Observatory;
+            self.enter_observatory();
         } else {
             self.ship.descend();
             self.settle_instantly_if_reduced();
@@ -960,7 +994,7 @@ mod tests {
     fn observatory_poll_interval_is_16ms_while_it_animates() {
         let mut app = App::new();
         app.user_progress = UserProgress::default();
-        app.current_view = CurrentView::Observatory;
+        app.enter_observatory();
 
         // The observatory always animates (planet spin, moon orbit), so it
         // polls at the fast cadence even with an idle ship.
@@ -1085,6 +1119,89 @@ mod tests {
         app.finish_ship_animation();
         assert!(app.is_docked());
         app
+    }
+
+    /// Docked app (see [`docked_app`]) with motion on, opened into the
+    /// observatory by the docked confirm.
+    fn observatory_app() -> App {
+        let mut app = docked_app();
+        app.reduced_motion = false;
+        app.confirm_planet();
+        assert_eq!(app.current_view, CurrentView::Observatory);
+        app
+    }
+
+    #[test]
+    fn orbit_progress_is_none_outside_the_observatory() {
+        let mut app = App::new();
+        app.reduced_motion = false;
+        assert_eq!(app.current_view, CurrentView::MainMenu);
+        assert_eq!(app.orbit_progress(), None);
+    }
+
+    #[test]
+    fn orbit_starts_at_zero_and_advances_with_time() {
+        let mut app = observatory_app();
+        assert_eq!(app.orbit_progress(), Some(0.0));
+
+        app.advance_animation(Duration::from_millis(1500));
+
+        let progress = app.orbit_progress().expect("orbit must still run");
+        assert!((progress - 0.5).abs() < 0.01, "progress was {progress}");
+        assert_eq!(app.current_view, CurrentView::Observatory);
+    }
+
+    #[test]
+    fn orbit_end_opens_the_lesson_list_like_enter() {
+        let mut app = observatory_app();
+        app.advance_animation(Duration::from_millis(3000));
+        assert_eq!(app.current_view, CurrentView::PlanetLessons);
+        assert!(!app.is_docked(), "the orbit end must lift the dock");
+
+        let mut by_enter = observatory_app();
+        by_enter.open_planet_lessons();
+        assert_eq!(app.current_view, by_enter.current_view);
+        assert_eq!(app.is_docked(), by_enter.is_docked());
+        assert_eq!(app.selected_planet_index, by_enter.selected_planet_index);
+    }
+
+    #[test]
+    fn orbit_does_not_run_under_reduced_motion() {
+        let mut app = observatory_app();
+        app.reduced_motion = true;
+        assert_eq!(app.orbit_progress(), None);
+
+        app.advance_animation(Duration::from_secs(10));
+
+        assert_eq!(app.current_view, CurrentView::Observatory);
+        assert!(app.is_docked(), "the frozen observatory keeps the dock");
+    }
+
+    #[test]
+    fn reopening_the_observatory_restarts_the_orbit() {
+        let mut app = observatory_app();
+        app.advance_animation(Duration::from_millis(2000));
+        app.leave_planet_lessons();
+        app.finish_ship_animation();
+
+        app.confirm_planet();
+        app.finish_ship_animation();
+        assert!(app.is_docked());
+        app.confirm_planet();
+
+        assert_eq!(app.current_view, CurrentView::Observatory);
+        assert_eq!(app.orbit_progress(), Some(0.0));
+    }
+
+    #[test]
+    fn leaving_mid_orbit_never_opens_the_lessons_later() {
+        let mut app = observatory_app();
+        app.advance_animation(Duration::from_millis(1000));
+        app.leave_planet_lessons();
+
+        app.advance_animation(Duration::from_secs(5));
+
+        assert_eq!(app.current_view, CurrentView::MainMenu);
     }
 
     #[test]
