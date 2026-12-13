@@ -128,8 +128,10 @@ cargo install --git https://github.com/palominodev/mecanopro
 ```bash
 git clone https://github.com/palominodev/mecanopro.git
 cd mecanopro
-cargo install --path .
+./install.sh
 ```
+
+El script comprueba que tengas Rust, detecta si ya hay una versión instalada (y ofrece actualizarla) y avisa si la carpeta de Cargo no está en tu `PATH`. Habla en español con la temática de la nave: logo, colores y una animación de despegue y aterrizaje. Ejecuta `./install.sh --help` para ver todas las opciones.
 
 Cualquiera de las dos opciones deja el programa `mecanopro` en `~/.cargo/bin`, así que puedes abrirlo desde cualquier carpeta:
 
@@ -144,6 +146,18 @@ export PATH="$HOME/.cargo/bin:$PATH"   # agrega esta línea a ~/.bashrc o ~/.zsh
 ```
 
 ### Actualizar y desinstalar
+
+Con el instalador, desde la carpeta del repositorio:
+
+```bash
+./install.sh --install             # actualizar a la versión del código
+./install.sh --uninstall           # desinstalar; conserva tu progreso
+./install.sh --uninstall --purge   # desinstalar y borrar también tu progreso
+```
+
+Tu progreso se conserva por defecto; en una terminal, el script pregunta antes de borrarlo.
+
+Si instalaste desde GitHub (opción 1):
 
 ```bash
 cargo install --git https://github.com/palominodev/mecanopro --force   # actualizar a la última versión
