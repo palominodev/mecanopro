@@ -1054,9 +1054,8 @@ fn session_history_line(record: &SessionRecord) -> Line<'static> {
 mod tests {
     use super::*;
     use crate::core::model::{
-        BestScore, PlanetStatus, SessionKind, SessionRecord, SessionSummary, UserProgress,
+        PlanetStatus, SessionKind, SessionRecord, SessionSummary, UserProgress,
     };
-    use crate::storage::ProgressRepository;
     use crate::tui::planet_layout::{PLANET_CARD_WIDTH, SHIP_GUTTER_HEIGHT, planet_at};
     use ratatui::style::Color;
     use ratatui::{Terminal, backend::TestBackend};
@@ -2170,16 +2169,18 @@ mod tests {
         // the passed tier's card must render Conquered lighting — more
         // sphere light than its pre-session Current look, and
         // strictly brighter than any still-Unexplored tier's night card.
-        // The disk is seeded with the rest of Tier1 passed because the
-        // session result is recorded on top of the stored progress.
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("progress.json");
-        let tier1_lessons = Curriculum::lessons_for_tier(Tier::Tier1Foundation);
-        let mut stored = UserProgress::default();
-        for seeded in &tier1_lessons[1..] {
-            stored.completed_lessons.insert(
-                seeded.id.clone(),
-                BestScore {
+        let mut app = App::new();
+        // Conquered needs every Tier1 lesson passed: pre-pass all but the
+        // first one (persisted, since the session result is recorded on top
+        // of the stored progress), so passing the first lesson completes it.
+        let mut progress = UserProgress::default();
+        for lesson in Curriculum::lessons_for_tier(Tier::Tier1Foundation)
+            .iter()
+            .skip(1)
+        {
+            progress.completed_lessons.insert(
+                lesson.id.clone(),
+                crate::core::model::BestScore {
                     cpm: 100.0,
                     accuracy: 100.0,
                     completed_at: 0,
@@ -2187,10 +2188,8 @@ mod tests {
                 },
             );
         }
-        ProgressRepository::with_path(&path).save(&stored).unwrap();
-        let mut app = App::with_repository(ProgressRepository::with_path(&path));
-        app.reduced_motion = false;
-        app.user_progress = UserProgress::default();
+        app.repository.save(&progress).expect("seed progress");
+        app.user_progress = progress;
         app.selected_planet_index = Tier::Tier1Foundation.index();
         app.ship.snap_to(app.selected_planet_index);
         assert_eq!(
@@ -2220,7 +2219,8 @@ mod tests {
             .expect("a lesson must be selected")
             .clone();
         assert_eq!(
-            lesson.id, tier1_lessons[0].id,
+            lesson.id,
+            Curriculum::lessons_for_tier(Tier::Tier1Foundation)[0].id,
             "fixture premise: the pass must be the one that completes Tier1"
         );
         app.start_practice(lesson);

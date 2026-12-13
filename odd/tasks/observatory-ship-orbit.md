@@ -114,6 +114,18 @@ Branch: `feat/ship-redesign` (continues on the unmerged ship sprite).
   R3-003 (doc claimed no test ever touches the real file, but `tests/` links
   the non-test build): doc comment narrowed; `tests/` does not use `App`
   today.
+- L11 (merge of master, user request "merge a develop y main; push a develop
+  y main"; this repository's main branch is `master`): master had gained 11
+  commits from other sessions, including its own test isolation
+  (`fix/tests-isolate-progress`) and the installer. Conflicts only in
+  `src/tui/app.rs` and `src/tui/ui.rs`, both between the two isolation
+  fixes: kept master's `App::new()` test constructor and its seeding of the
+  Tier1 relight test, plus this branch's `orbit_elapsed` field and the
+  fixture-premise assertion. Verified on the merged tree with a throwaway
+  `XDG_DATA_HOME`: 347 lib + 15 installer + 2 integration tests passed, 0
+  files written to the default data location, clippy `-D warnings` green.
+  `cargo fmt --check` reports `tests/installer.rs`, which comes from master
+  unchanged and was left as is.
 - L4 (exploration): `CurrentView::Observatory` (`src/tui/app.rs:49`) is entered
   by `confirm_planet` (`app.rs:406`) and by a click on the docked card
   (`src/tui/event.rs:48`); its keys are Enter -> `open_planet_lessons`
