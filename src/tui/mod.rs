@@ -5,6 +5,7 @@ pub mod components;
 pub mod event;
 pub mod planet_layout;
 pub mod planets;
+pub mod ship_sprite;
 pub mod theme;
 pub mod ui;
 
