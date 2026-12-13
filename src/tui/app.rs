@@ -74,24 +74,44 @@ pub struct App {
     /// frame to 0, so nothing on screen animates.
     pub reduced_motion: bool,
     pub last_tick: Instant,
+    /// Test builds only: the per-`App` temp directory backing the
+    /// repository created by `App::new()`; dropped (and deleted) with the
+    /// `App`. `None` when built through `with_repository`.
+    #[cfg(test)]
+    _test_data_dir: Option<tempfile::TempDir>,
 }
 
 impl App {
+    /// Production constructor: loads progress from the real XDG-resolved
+    /// `progress.json` via `ProgressRepository::new()`.
+    #[cfg(not(test))]
     pub fn new() -> Self {
-        // Under `cargo test`, serialize this construction against the one
-        // env-mutating reduced-motion test (see REDUCED_MOTION_ENV_RW).
-        #[cfg(test)]
-        let _env_read = reduced_motion_env_read();
         Self::with_repository(ProgressRepository::new())
+    }
+
+    /// Test-build constructor: never touches the real progress file. Each
+    /// call gets a fresh temp directory (kept alive in `_test_data_dir`
+    /// and deleted when the `App` drops), so tests neither read nor write
+    /// the developer's `progress.json` and never share state with each
+    /// other through it.
+    #[cfg(test)]
+    pub fn new() -> Self {
+        // Serialize this construction against the one env-mutating
+        // reduced-motion test (see REDUCED_MOTION_ENV_RW).
+        let _env_read = reduced_motion_env_read();
+        let dir = tempfile::TempDir::new().expect("test temp data dir");
+        let repository = ProgressRepository::with_path(dir.path().join("progress.json"));
+        let mut app = Self::with_repository(repository);
+        app._test_data_dir = Some(dir);
+        app
     }
 
     /// Test seam: builds an `App` around a caller-supplied `repository`
     /// instead of `ProgressRepository::new()`'s real XDG-resolved path.
-    /// `App::new()` hardcodes that real path, so any `App`-level
-    /// persistence assertion built on it would write to the developer's
-    /// actual `progress.json` — this constructor exists specifically so
-    /// tests can point at a `tempfile` directory instead (design's Testing
-    /// Strategy: mandatory prerequisite, not optional).
+    /// Production `App::new()` uses that real path; test builds of
+    /// `App::new()` use a per-call temp directory and never touch the real
+    /// progress file. Use this constructor when a test needs to control
+    /// the repository location itself (e.g. to reopen it afterwards).
     pub fn with_repository(repository: ProgressRepository) -> Self {
         let user_progress = repository.load();
         let selected_planet_index = user_progress.unlocked_tier.index();
@@ -112,6 +132,8 @@ impl App {
             ship: ShipAnimation::new(selected_planet_index),
             reduced_motion,
             last_tick: Instant::now(),
+            #[cfg(test)]
+            _test_data_dir: None,
         }
     }
 
@@ -562,6 +584,23 @@ impl Default for App {
 mod tests {
     use super::*;
     use crate::core::model::{BestScore, PlanetStatus, Tier};
+
+    #[test]
+    fn new_app_in_tests_never_shares_progress() {
+        let mut first = App::new();
+        first.user_progress.unlocked_tier = Tier::Tier3SpanishOrthography;
+        first
+            .repository
+            .save(&first.user_progress)
+            .expect("saving progress must succeed");
+
+        let second = App::new();
+        assert_eq!(
+            second.user_progress.unlocked_tier,
+            Tier::Tier1Foundation,
+            "a test-built App::new() must not see another App's saved progress"
+        );
+    }
 
     #[test]
     fn reduced_motion_off_by_default() {

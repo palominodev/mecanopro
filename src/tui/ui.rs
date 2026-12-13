@@ -2093,7 +2093,26 @@ mod tests {
         // sphere light than its pre-session Current look, and
         // strictly brighter than any still-Unexplored tier's night card.
         let mut app = App::new();
-        app.user_progress = UserProgress::default();
+        // Conquered needs every Tier1 lesson passed: pre-pass all but the
+        // first one (persisted, since the session result is recorded on top
+        // of the stored progress), so passing the first lesson completes it.
+        let mut progress = UserProgress::default();
+        for lesson in Curriculum::lessons_for_tier(Tier::Tier1Foundation)
+            .iter()
+            .skip(1)
+        {
+            progress.completed_lessons.insert(
+                lesson.id.clone(),
+                crate::core::model::BestScore {
+                    cpm: 100.0,
+                    accuracy: 100.0,
+                    completed_at: 0,
+                    passed: true,
+                },
+            );
+        }
+        app.repository.save(&progress).expect("seed progress");
+        app.user_progress = progress;
         app.selected_planet_index = Tier::Tier1Foundation.index();
         app.ship.snap_to(app.selected_planet_index);
         assert_eq!(
