@@ -111,3 +111,18 @@ Handling Spanish text in terminal Rust requires specific crates and handling:
   - `fix(tui): ...`
   - `test(metrics): ...`
   - `docs: ...`
+
+## 5. Build, Test & Deploy
+
+Canonical commands (run from the project root):
+
+```bash
+cargo build --release
+cargo test
+cargo clippy -- -D warnings
+cargo install --path .   # installs to ~/.cargo/bin/mecanopro
+```
+
+- `cargo test` must pass headless (see §1.2: core is 100% testable without a terminal).
+- `cargo clippy -- -D warnings` is a hard gate (see §4.1).
+- This section was added during the 2026-10-09 AGENTS.md reorganization (source: former central `~/AGENTS.md` build workflows).
