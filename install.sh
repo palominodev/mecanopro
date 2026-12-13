@@ -33,7 +33,7 @@ si no hay terminal, instala.
 
 Opciones:
   --install     Instalar MecanoPro (reinstala/actualiza si ya está instalada)
-  --uninstall   Desinstalar MecanoPro (el progreso guardado se conserva)
+  --uninstall   Desinstalar MecanoPro (el progreso guardado se conserva por defecto)
   --purge       Con --uninstall: borra también el progreso guardado sin preguntar
   -y, --yes     Responder sí a las confirmaciones (reinstala; conserva el progreso)
   -h, --help    Mostrar esta ayuda y salir
@@ -62,7 +62,7 @@ fly() {
     local pad
     for pad in $1; do
         printf '\r%s%*s🚀%s%*s' "$GOLD" "$pad" "" "$RESET" 12 ""
-        sleep 0.1
+        sleep 0.1 2>/dev/null || true
     done
     printf '\n'
 }
