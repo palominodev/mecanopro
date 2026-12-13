@@ -86,9 +86,10 @@ pub struct App {
 
 impl App {
     /// Builds the app around the real XDG-resolved progress file
-    /// (`ProgressRepository::new()`). Under `cargo test` it instead uses a
-    /// private temporary directory, so no test ever reads or writes the
-    /// developer's saved progress.
+    /// (`ProgressRepository::new()`). In this crate's unit tests it instead
+    /// uses a private temporary directory, so they never read or write the
+    /// developer's saved progress. Integration tests under `tests/` link
+    /// this non-test build: there, use [`App::with_repository`].
     #[cfg(not(test))]
     pub fn new() -> Self {
         Self::with_repository(ProgressRepository::new())
@@ -1489,6 +1490,14 @@ mod tests {
     /// file exists only if the app wrote to the default location.
     #[test]
     fn app_new_under_test_never_touches_the_real_data_dir() {
+        // Compared before and after, so the test also holds on a machine
+        // where the app is in use and the default file already exists.
+        let real = dirs::data_dir()
+            .unwrap()
+            .join("mecanopro")
+            .join("progress.json");
+        let before = std::fs::read(&real).ok();
+
         let mut app = App::new();
         app.user_progress = UserProgress::default();
 
@@ -1500,13 +1509,9 @@ mod tests {
         assert_eq!(app.current_view, CurrentView::Summary);
         assert_eq!(app.user_progress.sessions.len(), 1);
 
-        let real = dirs::data_dir()
-            .unwrap()
-            .join("mecanopro")
-            .join("progress.json");
         assert!(
-            !real.exists(),
-            "App::new() under test wrote the default progress file {real:?}"
+            std::fs::read(&real).ok() == before,
+            "App::new() under test changed the default progress file {real:?}"
         );
     }
 

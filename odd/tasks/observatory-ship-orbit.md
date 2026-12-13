@@ -101,6 +101,19 @@ Branch: `feat/ship-redesign` (continues on the unmerged ship sprite).
   2.25 s: no ship cell on screen (behind the disc); planet, rings, moon and
   panel intact. About 3.5 s with no key pressed: the lesson list of the planet
   is on screen. Real progress checksum unchanged by the capture.
+- L10 (native review, lineage review-b4477138e03fff9e): approved and
+  acknowledged for the whole branch against 2111187 (lenses risk and
+  reliability, 2 reviewer runs). Three non-blocking findings:
+  R3-001 (the isolation test asserted the default progress file does not
+  exist, so it failed on any machine where the app is in use): reproduced
+  with a data home holding a progress file, fixed by comparing the file's
+  bytes before and after; full suite 346 + 2 passed on that data home and
+  the file stayed byte-identical. R3-002 (a click entry might skip the orbit
+  reset): checked, does not apply; the click calls `confirm_planet`, and
+  `enter_observatory` (`app.rs`) is the only assignment of the view.
+  R3-003 (doc claimed no test ever touches the real file, but `tests/` links
+  the non-test build): doc comment narrowed; `tests/` does not use `App`
+  today.
 - L4 (exploration): `CurrentView::Observatory` (`src/tui/app.rs:49`) is entered
   by `confirm_planet` (`app.rs:406`) and by a click on the docked card
   (`src/tui/event.rs:48`); its keys are Enter -> `open_planet_lessons`
