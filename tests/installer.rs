@@ -93,7 +93,11 @@ esac
         self.home.join(".cargo/bin/mecanopro")
     }
 
+    /// Mirrors install.sh: macOS ignores XDG_DATA_HOME.
     fn progress_dir(&self) -> PathBuf {
+        if cfg!(target_os = "macos") {
+            return self.home.join("Library/Application Support/mecanopro");
+        }
         self.data.join("mecanopro")
     }
 
