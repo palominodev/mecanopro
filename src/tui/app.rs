@@ -77,24 +77,44 @@ pub struct App {
     /// Time spent in the current observatory orbit; reset to zero each
     /// time the view becomes [`CurrentView::Observatory`].
     orbit_elapsed: Duration,
+    /// Test-only: the private temporary directory backing `App::new()`'s
+    /// repository. Held so it lives as long as the app and is removed
+    /// when the app drops; `None` for apps built via `with_repository`.
+    #[cfg(test)]
+    _test_data_dir: Option<tempfile::TempDir>,
 }
 
 impl App {
+    /// Builds the app around the real XDG-resolved progress file
+    /// (`ProgressRepository::new()`). Under `cargo test` it instead uses a
+    /// private temporary directory, so no test ever reads or writes the
+    /// developer's saved progress.
+    #[cfg(not(test))]
     pub fn new() -> Self {
-        // Under `cargo test`, serialize this construction against the one
-        // env-mutating reduced-motion test (see REDUCED_MOTION_ENV_RW).
-        #[cfg(test)]
-        let _env_read = reduced_motion_env_read();
         Self::with_repository(ProgressRepository::new())
     }
 
+    /// Test build of `App::new()`: the repository points at a private
+    /// temporary directory that lives as long as the returned app.
+    #[cfg(test)]
+    pub fn new() -> Self {
+        // Serialize this construction against the one env-mutating
+        // reduced-motion test (see REDUCED_MOTION_ENV_RW).
+        let _env_read = reduced_motion_env_read();
+        let dir = tempfile::tempdir().expect("test App::new() needs a temp dir");
+        let mut app = Self::with_repository(ProgressRepository::with_path(
+            dir.path().join("progress.json"),
+        ));
+        app._test_data_dir = Some(dir);
+        app
+    }
+
     /// Test seam: builds an `App` around a caller-supplied `repository`
-    /// instead of `ProgressRepository::new()`'s real XDG-resolved path.
-    /// `App::new()` hardcodes that real path, so any `App`-level
-    /// persistence assertion built on it would write to the developer's
-    /// actual `progress.json` — this constructor exists specifically so
-    /// tests can point at a `tempfile` directory instead (design's Testing
-    /// Strategy: mandatory prerequisite, not optional).
+    /// instead of `ProgressRepository::new()`'s real XDG-resolved path, so
+    /// tests can point at a `tempfile` directory (design's Testing
+    /// Strategy: mandatory prerequisite, not optional). Under test,
+    /// `App::new()` already uses a private temporary directory through
+    /// this constructor.
     pub fn with_repository(repository: ProgressRepository) -> Self {
         let user_progress = repository.load();
         let selected_planet_index = user_progress.unlocked_tier.index();
@@ -116,6 +136,8 @@ impl App {
             reduced_motion,
             last_tick: Instant::now(),
             orbit_elapsed: Duration::ZERO,
+            #[cfg(test)]
+            _test_data_dir: None,
         }
     }
 
@@ -1458,6 +1480,34 @@ mod tests {
             app.user_progress.sessions[0].kind,
             SessionKind::Lesson { .. }
         ));
+    }
+
+    /// `App::new()` under test must keep its progress in a private temporary
+    /// directory: finishing (and saving) a lesson through the same flow as
+    /// the regression guard above must never create the default XDG
+    /// `progress.json`. Every run uses a fresh empty `XDG_DATA_HOME`, so the
+    /// file exists only if the app wrote to the default location.
+    #[test]
+    fn app_new_under_test_never_touches_the_real_data_dir() {
+        let mut app = App::new();
+        app.user_progress = UserProgress::default();
+
+        let lesson = Curriculum::find_lesson("t1-l1").expect("fixture needs t1-l1");
+        app.start_practice(lesson.clone());
+        for ch in lesson.text.chars() {
+            app.handle_key_input(ch);
+        }
+        assert_eq!(app.current_view, CurrentView::Summary);
+        assert_eq!(app.user_progress.sessions.len(), 1);
+
+        let real = dirs::data_dir()
+            .unwrap()
+            .join("mecanopro")
+            .join("progress.json");
+        assert!(
+            !real.exists(),
+            "App::new() under test wrote the default progress file {real:?}"
+        );
     }
 
     /// Finishing a typing session derives word observations from the real
