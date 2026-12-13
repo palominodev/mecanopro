@@ -118,8 +118,10 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 ```bash
 git clone git@github.com:palominodev/mecanopro.git
 cd mecanopro
-cargo install --path .
+./install.sh
 ```
+
+The script checks for Rust, detects a previous install (and offers to update it), and warns if Cargo's bin directory is missing from your `PATH`. Run `./install.sh --help` for all options. To install manually instead: `cargo install --path .`
 
 This puts the `mecanopro` binary in `~/.cargo/bin`, so you can launch it from anywhere:
 
@@ -132,6 +134,15 @@ If the command is not found, add Cargo's bin directory to your `PATH`:
 ```bash
 export PATH="$HOME/.cargo/bin:$PATH"   # add this to ~/.bashrc or ~/.zshrc
 ```
+
+### Uninstall
+
+```bash
+./install.sh --uninstall           # removes the binary, keeps your progress
+./install.sh --uninstall --purge   # also deletes your saved progress
+```
+
+Your progress is kept by default; in a terminal the script asks before deleting it.
 
 ### Run without installing
 
