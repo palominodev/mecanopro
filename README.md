@@ -96,51 +96,72 @@ src/
 
 ---
 
-## Installation
+## Instalación
 
-### Requirements
+### Requisitos
 
 | | |
 | :--- | :--- |
-| **Rust** | 1.85 or newer — the crate uses edition 2024 |
-| **Terminal** | Any ANSI/UTF-8 terminal. 103x39 or larger renders the full star map; smaller terminals fall back to a compact layout automatically |
-| **Keyboard** | Designed for the Spanish layout (`ñ`, dead-key accents, `¿ ¡`) |
-| **OS** | Runs anywhere Rust does |
+| **Rust** | 1.85 o superior (el proyecto usa la edición 2024) |
+| **Terminal** | Cualquier terminal ANSI/UTF-8. Con 103x39 o más se ve el mapa estelar completo; en terminales más chicas se usa automáticamente un diseño compacto |
+| **Teclado** | Pensado para la distribución española (`ñ`, tildes con tecla muerta, `¿ ¡`) |
+| **Sistema operativo** | Cualquiera donde funcione Rust |
 
-Install Rust with [rustup](https://rustup.rs) if you don't have it:
+Si no tienes Rust, instálalo con [rustup](https://rustup.rs):
 
 ```bash
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 ```
 
-### Install from source
+Si ya lo tienes, comprueba la versión con `rustc --version` y actualízalo con `rustup update` si es anterior a 1.85.
+
+### Opción 1: instalar directo desde GitHub
+
+Un solo comando, sin clonar el repositorio:
 
 ```bash
-git clone git@github.com:palominodev/mecanopro.git
+cargo install --git https://github.com/palominodev/mecanopro
+```
+
+### Opción 2: instalar desde el código fuente
+
+```bash
+git clone https://github.com/palominodev/mecanopro.git
 cd mecanopro
 cargo install --path .
 ```
 
-This puts the `mecanopro` binary in `~/.cargo/bin`, so you can launch it from anywhere:
+Cualquiera de las dos opciones deja el programa `mecanopro` en `~/.cargo/bin`, así que puedes abrirlo desde cualquier carpeta:
 
 ```bash
 mecanopro
 ```
 
-If the command is not found, add Cargo's bin directory to your `PATH`:
+Si la terminal dice que no encuentra el comando, agrega la carpeta de Cargo a tu `PATH`:
 
 ```bash
-export PATH="$HOME/.cargo/bin:$PATH"   # add this to ~/.bashrc or ~/.zshrc
+export PATH="$HOME/.cargo/bin:$PATH"   # agrega esta línea a ~/.bashrc o ~/.zshrc
 ```
 
-### Run without installing
+### Actualizar y desinstalar
 
 ```bash
-cargo run --release      # build and launch
-cargo test               # run the test suite
+cargo install --git https://github.com/palominodev/mecanopro --force   # actualizar a la última versión
+cargo uninstall mecanopro                                              # desinstalar
 ```
 
-The debug build is noticeably slower to start; use `--release` for actual practice.
+Desinstalar no borra tu progreso (ver la sección siguiente).
+
+### Ejecutar sin instalar
+
+Desde la carpeta del repositorio clonado:
+
+```bash
+cargo run --release      # compilar y abrir
+cargo test               # correr las pruebas
+```
+
+La versión de depuración (sin `--release`) tarda bastante más en arrancar; usa `--release` para practicar.
 
 ## Your Data
 
