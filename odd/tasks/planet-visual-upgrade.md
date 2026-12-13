@@ -32,7 +32,7 @@ Branch: `feat/planet-visual-upgrade`. Framework stays Ratatui (user decision).
   wire map/navigation views; preserve rotation + reduced motion; delete the
   glyph-ramp path and its dead tests; adapt affected tests. Route: delegated
   writer.
-- [ ] T3 (polish + visual check, S5): map view polish (starfield/labels/dock
+- [x] T3 (polish + visual check, S5): map view polish (starfield/labels/dock
   styling consistent with theme.rs) and one scripted pty visual check of the
   map and a planet view; record evidence. Route: delegated writer.
 
@@ -45,6 +45,7 @@ Branch: `feat/planet-visual-upgrade`. Framework stays Ratatui (user decision).
   "No vamos a utilizar imagenes"; priority = planet map / navigation.
 - L4 (T1 done): delegated writer. New src/tui/planets/halfblock.rs (HalfBlockCell, SubpixelDisc, shade_disc_halfblock(cfg,status,phase,cols,rows) — shade_disc signature minus the output buffer, 1:1 swap for T2), palette lerp/night, mod.rs exports. 8 tests, RED->GREEN evidence. Aspect: no CELL_ASPECT change needed (sample_sphere normalizes per-axis; rows*2 covers the same area). surface.rs returns step 0..=4 -> base color = lerp(secondary, primary, step/4). cell() returns BLANK out of range (no panic). cargo test 331+2, clippy -D warnings, fmt --check green. T2 note: SubpixelDisc allocates a Vec per frame; decide if acceptable in render path. S2,S3 covered; S1 data side only.
 - L5 (T2 done): delegated writer. planet_sphere.rs: both call sites use shade_disc_halfblock via paint_half_block ('▀' fg=upper/bg=lower; '▄' when only the lower subpixel is on-disc — accepted deviation, avoids painting terminal default); clipped_cell() shared with paint(). Glyph path deleted: RAMP, ShadedCell, shade_disc, ramp_step, lit_step, modulate + dead tests; kept lambert/is_rim/sun_* (callers in halfblock.rs / public API). ui.rs test helpers: contains_half_block, lane_cells (rotation now shows only as color), lane_light palette-normalized. Parent fixed dangling doc link in halfblock.rs:74 inline. Evidence (parent run): cargo test 321+2 ok, clippy -D warnings ok, fmt --check ok; rg RAMP|ShadedCell|shade_disc only doc text. S1,S3-S6 covered (S2 via T1 data + gradient tests).
+- L6 (T3 done): delegated writer. (a) No-op with grep evidence: every map-chrome color already comes from theme.rs (ui.rs map code has zero hardcoded Color::; planet_sphere.rs only builds Color::Rgb in tone() for planet palette data). (b) Visual check, pty+pyte on the release binary, run once, XDG_DATA_HOME on a copy: menu shows 4 discs of 72 cells with 78-109 distinct RGB colors each; observatory disc 677 cells, 408 distinct colors; half-block glyphs with RGB fg/bg confirmed; clean exit via keys. Script's automated menu PASS=False was a false positive (MECANOPRO banner letters grouped as 4-cell "discs"); manual read of snap_menu.txt confirms the real discs pass. S5 covered.
 - L3 (diagnosis): pixelation comes from `RAMP: ['·','░','▒','▓','█']` in
   `src/tui/planets/lighting.rs` (5 quantized glyph steps). Palette already has
   `Rgb` (`src/tui/planets/palette.rs`). Renderer: `planet_sphere.rs` (1273
