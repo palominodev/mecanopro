@@ -14,8 +14,8 @@ use ratatui::layout::{Position, Rect};
 /// ~3 planet cards.
 pub const MIN_FULL_WIDTH: u16 = 46;
 /// Height (in rows) of the ship sprite ([`crate::tui::ship_sprite::SHIP_HEIGHT`]
-/// is 3 rows tall); the horizontal band reserves exactly this many top rows
-/// as the ship's flight lane.
+/// is 3 rows tall); the band reserves exactly this many top rows above the
+/// top-row cards, and the ship hovers this far above any card it visits.
 pub const SHIP_GUTTER_HEIGHT: u16 = 3;
 /// Height (in rows) of the planet sprite lane: the top rows of each
 /// Full-mode card, sized for the 7-row ray-cast planet disc (diameter 7,
@@ -28,8 +28,13 @@ pub const INFO_LINE_COUNT: u16 = 3;
 /// sprite lane on top plus the info lines below it.
 pub const PLANET_CARD_HEIGHT: u16 = SPRITE_LANE_HEIGHT + INFO_LINE_COUNT;
 /// Minimum map-body height (in rows) required to render the full galaxy
-/// map: one ship-gutter row block plus one card row block.
+/// map: one ship-gutter row block plus one card row block. At this height
+/// the zigzag collapses to a single row ([`stagger_offset`] is 0).
 pub const MIN_FULL_HEIGHT: u16 = SHIP_GUTTER_HEIGHT + PLANET_CARD_HEIGHT;
+/// Largest vertical drop (in rows) of the odd-index planets below the
+/// even-index ones: one full card height, so the lower row starts where
+/// the upper row ends.
+pub const STAGGER_MAX: u16 = PLANET_CARD_HEIGHT;
 /// Width (in columns) of a single planet card in [`MapMode::Full`].
 /// Wide enough for the 12-column sprite lane plus a sliver of info.
 pub const PLANET_CARD_WIDTH: u16 = 14;
@@ -43,8 +48,9 @@ pub const PLANET_COUNT: usize = 7;
 /// Rendering density for the galaxy map, selected from the available area.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MapMode {
-    /// Roomy layout: fixed-step planet cards left-to-right below a top
-    /// ship-gutter row, panned by a camera-follow window.
+    /// Roomy layout: fixed-step planet cards left-to-right in a zigzag
+    /// (even indices on the top row below the ship gutter, odd indices
+    /// dropped by [`stagger_offset`]), panned by a camera-follow window.
     Full,
     /// Cramped layout: seven single-row columns, no gutter.
     Compact,
@@ -84,18 +90,32 @@ pub fn band_viewport_start(selected: usize, capacity: usize) -> usize {
     }
 }
 
+/// Vertical drop (in rows) of the odd-index planet cards below the
+/// even-index ones in [`MapMode::Full`]: every map row beyond
+/// [`MIN_FULL_HEIGHT`], capped at [`STAGGER_MAX`], so the lower row always
+/// fits inside `area`. Always 0 in [`MapMode::Compact`].
+pub fn stagger_offset(area: Rect) -> u16 {
+    match map_mode(area) {
+        MapMode::Full => area.height.saturating_sub(MIN_FULL_HEIGHT).min(STAGGER_MAX),
+        MapMode::Compact => 0,
+    }
+}
+
 /// Always returns exactly [`PLANET_COUNT`] rects, ordered Tier1..Tier7
 /// left-to-right. Full mode lays fixed-step cards
-/// ([`PLANET_CARD_WIDTH`] + [`PLANET_GAP`]) below the top ship-gutter row,
-/// panned so `selected` stays visible; planets outside the window are zero
-/// rects. Compact mode lays 7 equal one-row columns with no panning. Never
-/// panics, even on degenerate (tiny or zero) areas.
+/// ([`PLANET_CARD_WIDTH`] + [`PLANET_GAP`]) in a zigzag: even planet
+/// indices sit on the top row right below the ship gutter, odd indices
+/// [`stagger_offset`] rows lower. The window pans so `selected` stays
+/// visible; planets outside the window are zero rects. Compact mode lays
+/// 7 equal one-row columns with no panning. Never panics, even on
+/// degenerate (tiny or zero) areas.
 pub fn planet_layout(area: Rect, selected: usize) -> Vec<Rect> {
     match map_mode(area) {
         MapMode::Full => {
             let capacity = band_capacity(area.width).min(PLANET_COUNT);
             let start = band_viewport_start(selected, capacity);
             let cards_y = area.y.saturating_add(SHIP_GUTTER_HEIGHT);
+            let lower_y = cards_y.saturating_add(stagger_offset(area));
             let step = PLANET_CARD_WIDTH + PLANET_GAP;
             (0..PLANET_COUNT)
                 .map(|i| {
@@ -105,7 +125,7 @@ pub fn planet_layout(area: Rect, selected: usize) -> Vec<Rect> {
                     } else {
                         Rect::new(
                             area.x + slot as u16 * step,
-                            cards_y,
+                            if i % 2 == 0 { cards_y } else { lower_y },
                             PLANET_CARD_WIDTH,
                             PLANET_CARD_HEIGHT,
                         )
@@ -123,7 +143,8 @@ pub fn planet_layout(area: Rect, selected: usize) -> Vec<Rect> {
 }
 
 /// The ship gutter row in [`MapMode::Full`]: the top [`SHIP_GUTTER_HEIGHT`]
-/// rows of `area`, the ship's horizontal flight lane. A zero-height
+/// rows of `area`, where the ship hovers over the top-row (even-index)
+/// cards. A zero-height
 /// [`Rect`] in [`MapMode::Compact`].
 pub fn ship_gutter(area: Rect) -> Rect {
     match map_mode(area) {
@@ -146,30 +167,51 @@ pub fn planet_at(area: Rect, pos: Position, selected: usize) -> Option<usize> {
         .position(|card| card.width > 0 && card.height > 0 && card.contains(pos))
 }
 
-/// Vertical center of the ship sprite for the horizontal band. While
-/// [`ShipPhase::Idle`]/[`ShipPhase::Traveling`] the ship parks at the
-/// gutter's sprite-lane middle row (`core`); the dock is the vertical move
-/// onto the planet: [`ShipPhase::Descending`] lerps core → the target
-/// card's top row (`entry` = `card.y`) by `dock_depth`, and
-/// [`ShipPhase::Ascending`] reverses it. Never panics: an empty or
-/// fully-off-window `cards` slice just leaves the ship parked at `core`.
+/// Vertical center of the ship sprite along the zigzag. Each visible card
+/// has a hover row half a gutter above its top row (for a top-row card
+/// that is the gutter's middle row). While [`ShipPhase::Idle`] /
+/// [`ShipPhase::Traveling`] the ship cruises between the hover rows of the
+/// two cards straddling the fractional planet index `pos` on a smoothstep
+/// curve, clamped to the visible window like [`ship_x`]. The dock is the
+/// vertical move onto the planet: [`ShipPhase::Descending`] lerps the
+/// cruise row → the target card's top row (`entry` = `card.y`) by
+/// `dock_depth`, and [`ShipPhase::Ascending`] reverses it. Never panics:
+/// with no visible card the ship stays at the gutter's middle row.
 pub fn ship_y(
     gutter: Rect,
     cards: &[Rect],
+    pos: f32,
     target: usize,
     phase: ShipPhase,
     dock_depth: f32,
 ) -> f32 {
     let core = gutter.y as f32 + gutter.height as f32 / 2.0;
+    let is_visible = |card: &Rect| card.width > 0 && card.height > 0;
+    let hover = |k: usize| cards[k].y as f32 - SHIP_GUTTER_HEIGHT as f32 / 2.0;
+    // Same contiguous-window clamping as `ship_x` (no per-frame alloc).
+    let cruise = match (
+        cards.iter().position(is_visible),
+        cards.iter().rposition(is_visible),
+    ) {
+        (Some(lo), Some(hi)) => {
+            let clamped = pos.clamp(lo as f32, hi as f32);
+            let i = clamped.floor() as usize;
+            let t = clamped.fract();
+            let next = (i + 1).min(hi);
+            let s = t * t * (3.0 - 2.0 * t);
+            hover(i) + (hover(next) - hover(i)) * s
+        }
+        _ => core,
+    };
     let entry = cards
         .get(target.min(cards.len().saturating_sub(1)))
-        .filter(|card| card.width > 0 && card.height > 0)
+        .filter(|card| is_visible(card))
         .map(|card| card.y as f32)
-        .unwrap_or(core);
+        .unwrap_or(cruise);
     match phase {
-        ShipPhase::Idle | ShipPhase::Traveling => core,
-        ShipPhase::Descending => core + (entry - core) * dock_depth,
-        ShipPhase::Ascending => entry + (core - entry) * dock_depth,
+        ShipPhase::Idle | ShipPhase::Traveling => cruise,
+        ShipPhase::Descending => cruise + (entry - cruise) * dock_depth,
+        ShipPhase::Ascending => entry + (cruise - entry) * dock_depth,
     }
 }
 
@@ -198,15 +240,47 @@ pub fn ship_x(cards: &[Rect], pos: f32) -> f32 {
     x0 + (x1 - x0) * t
 }
 
+/// Number of sample steps per route segment between neighbor planets;
+/// samples `1..ROUTE_SAMPLES` are the interior dots of the segment.
+pub const ROUTE_SAMPLES: usize = 12;
+
+/// Cell of interior sample `sample` on the route from planet `from` to
+/// planet `from + 1`: the idle cruise curve the ship flies ([`ship_x`] /
+/// [`ship_y`] at `from + sample / ROUTE_SAMPLES`), floored to a cell.
+/// Returns `None` for the segment ends (`sample` 0 or `>= ROUTE_SAMPLES`),
+/// a missing or off-window neighbor, or a cell inside any visible card,
+/// so the route only marks free space. Never allocates or panics.
+pub fn route_point(gutter: Rect, cards: &[Rect], from: usize, sample: usize) -> Option<(u16, u16)> {
+    if sample == 0 || sample >= ROUTE_SAMPLES {
+        return None;
+    }
+    let is_visible = |card: &Rect| card.width > 0 && card.height > 0;
+    let next = from.checked_add(1)?;
+    if !is_visible(cards.get(from)?) || !is_visible(cards.get(next)?) {
+        return None;
+    }
+    let pos = from as f32 + sample as f32 / ROUTE_SAMPLES as f32;
+    let x = ship_x(cards, pos).floor();
+    let y = ship_y(gutter, cards, pos, from, ShipPhase::Idle, 0.0).floor();
+    if !(x.is_finite() && y.is_finite()) || x < 0.0 || y < 0.0 {
+        return None;
+    }
+    let cell = (x as u16, y as u16);
+    let inside_card = cards
+        .iter()
+        .any(|card| is_visible(card) && card.contains(Position::new(cell.0, cell.1)));
+    if inside_card { None } else { Some(cell) }
+}
+
 /// Width (in columns) of the planet sprite lane inside each Full-mode card.
 /// Anchors the planet sprite's left edge inside the card; the ship docks
-/// down onto this lane from the top gutter row.
+/// down onto this lane from its hover row above the card.
 pub const SPRITE_LANE_WIDTH: u16 = 12;
 
 /// Top sprite lane of a Full-mode planet card (D8 stacked anatomy): the
 /// first [`SPRITE_LANE_HEIGHT`] rows, [`SPRITE_LANE_WIDTH`] columns wide
 /// and anchored at the card's left edge. The ship docks down onto this
-/// lane from the top gutter row. `sprite_lane ∪ info_column` tiles the
+/// lane from its hover row above the card. `sprite_lane ∪ info_column` tiles the
 /// card exactly — no overlap, no gap — via inline Rect math (deliberately
 /// not nested `Layout`, which can leave rounding gaps).
 pub fn sprite_lane(card: Rect) -> Rect {
@@ -495,10 +569,14 @@ mod tests {
         let step = PLANET_CARD_WIDTH + PLANET_GAP;
         for (i, rect) in rects.iter().enumerate() {
             assert_eq!(rect.x, origin.x + i as u16 * step, "card {i}");
+            let row_y = if i % 2 == 0 {
+                origin.y + SHIP_GUTTER_HEIGHT
+            } else {
+                origin.y + SHIP_GUTTER_HEIGHT + stagger_offset(origin)
+            };
             assert_eq!(
-                rect.y,
-                origin.y + SHIP_GUTTER_HEIGHT,
-                "card {i} sits below the gutter"
+                rect.y, row_y,
+                "card {i} sits below the gutter (odd cards on the lower row)"
             );
             assert_eq!(rect.width, PLANET_CARD_WIDTH, "card {i}");
             assert_eq!(rect.height, PLANET_CARD_HEIGHT, "card {i}");
@@ -631,9 +709,9 @@ mod tests {
     #[test]
     fn planet_at_requires_selected_for_window() {
         // The same physical point resolves to planet 2 when the window starts
-        // at 0 (selected=0), but to planet 5 when selected=6 pans the window
-        // to 3..=6 and planet 5 takes over that slot: hit-testing must follow
-        // the selected-driven window.
+        // at 0 (selected=0), but to planet 4 when selected=5 pans the window
+        // to 2..=5 and planet 4 (also on the top zigzag row) takes over that
+        // slot: hit-testing must follow the selected-driven window.
         let area = Rect::new(0, 0, 74, 31);
         let card2 = planet_layout(area, 0)[2];
         let point = Position {
@@ -642,9 +720,9 @@ mod tests {
         };
         assert_eq!(planet_at(area, point, 0), Some(2));
         assert_eq!(
-            planet_at(area, point, 6),
-            Some(5),
-            "card 5 slides into card 2's old slot under selected=6"
+            planet_at(area, point, 5),
+            Some(4),
+            "card 4 slides into card 2's old slot under selected=5"
         );
     }
 
@@ -684,12 +762,13 @@ mod tests {
         let area = Rect::new(0, 0, 120, 40);
         let gutter = ship_gutter(area);
         let cards = planet_layout(area, 3);
-        let core = gutter.y as f32 + gutter.height as f32 / 2.0;
+        // Planet 3 is odd (lower row): it parks at its own hover row.
+        let core = hover(&cards, 3);
         for phase in [ShipPhase::Idle, ShipPhase::Traveling] {
-            let y = ship_y(gutter, &cards, 3, phase, 0.0);
+            let y = ship_y(gutter, &cards, 3.0, 3, phase, 0.0);
             assert!(
                 (y - core).abs() < 1e-4,
-                "phase {phase:?} must park at the sprite-lane middle row ({core}), got {y}"
+                "phase {phase:?} must park at planet 3's hover row ({core}), got {y}"
             );
         }
     }
@@ -699,19 +778,20 @@ mod tests {
         let area = Rect::new(0, 0, 120, 40);
         let gutter = ship_gutter(area);
         let cards = planet_layout(area, 3);
-        let core = gutter.y as f32 + gutter.height as f32 / 2.0;
+        // Planet 3 is odd (lower row): its flight row is its hover row.
+        let core = hover(&cards, 3);
         let entry = cards[3].y as f32;
         assert!(entry > core, "docked entry sits below the flight lane");
 
         // Descending: flight lane → card top as dock_depth goes 0→1.
-        assert!((ship_y(gutter, &cards, 3, ShipPhase::Descending, 0.0) - core).abs() < 1e-4);
-        let mid = ship_y(gutter, &cards, 3, ShipPhase::Descending, 0.5);
+        assert!((ship_y(gutter, &cards, 3.0, 3, ShipPhase::Descending, 0.0) - core).abs() < 1e-4);
+        let mid = ship_y(gutter, &cards, 3.0, 3, ShipPhase::Descending, 0.5);
         assert!((mid - (core + (entry - core) * 0.5)).abs() < 1e-4);
-        assert!((ship_y(gutter, &cards, 3, ShipPhase::Descending, 1.0) - entry).abs() < 1e-4);
+        assert!((ship_y(gutter, &cards, 3.0, 3, ShipPhase::Descending, 1.0) - entry).abs() < 1e-4);
 
         // Ascending reverses it: card top → flight lane as dock_depth goes 0→1.
-        assert!((ship_y(gutter, &cards, 3, ShipPhase::Ascending, 0.0) - entry).abs() < 1e-4);
-        assert!((ship_y(gutter, &cards, 3, ShipPhase::Ascending, 1.0) - core).abs() < 1e-4);
+        assert!((ship_y(gutter, &cards, 3.0, 3, ShipPhase::Ascending, 0.0) - entry).abs() < 1e-4);
+        assert!((ship_y(gutter, &cards, 3.0, 3, ShipPhase::Ascending, 1.0) - core).abs() < 1e-4);
     }
 
     #[test]
@@ -750,6 +830,177 @@ mod tests {
         // Degenerate: no visible cards → finite fallback, never a panic.
         let empty: Vec<Rect> = Vec::new();
         assert!(ship_x(&empty, 2.5).is_finite());
+    }
+
+    /// Hover row of card `k` for the zigzag ship path.
+    fn hover(cards: &[Rect], k: usize) -> f32 {
+        cards[k].y as f32 - SHIP_GUTTER_HEIGHT as f32 / 2.0
+    }
+
+    #[test]
+    fn planet_layout_staggers_odd_planets_below_even_ones() {
+        let area = Rect::new(0, 0, 120, 31);
+        let cards = planet_layout(area, 0);
+        let mut seen = [false, false];
+        for (i, card) in cards.iter().enumerate() {
+            if card.width == 0 || card.height == 0 {
+                continue;
+            }
+            let expected = if i % 2 == 0 {
+                area.y + SHIP_GUTTER_HEIGHT
+            } else {
+                area.y + SHIP_GUTTER_HEIGHT + PLANET_CARD_HEIGHT
+            };
+            assert_eq!(card.y, expected, "card {i}: {card:?}");
+            assert!(
+                card.y + card.height <= area.y + area.height,
+                "card {i} must fit inside the area: {card:?}"
+            );
+            seen[i % 2] = true;
+        }
+        assert_eq!(seen, [true, true], "both rows must be visible: {cards:?}");
+    }
+
+    #[test]
+    fn stagger_offset_shrinks_with_the_map_height() {
+        assert_eq!(stagger_offset(Rect::new(0, 0, 120, 13)), 0);
+        assert_eq!(stagger_offset(Rect::new(0, 0, 120, 15)), 2);
+        assert_eq!(stagger_offset(Rect::new(0, 0, 120, 31)), 10);
+        let compact = Rect::new(0, 0, 40, 12);
+        assert_eq!(map_mode(compact), MapMode::Compact);
+        assert_eq!(stagger_offset(compact), 0);
+
+        let short = Rect::new(0, 0, 120, 15);
+        let cards = planet_layout(short, 0);
+        assert!(cards[1].height > 0, "odd card visible: {cards:?}");
+        assert_eq!(cards[1].y, short.y + SHIP_GUTTER_HEIGHT + 2);
+        for (i, card) in cards.iter().enumerate() {
+            if card.width == 0 || card.height == 0 {
+                continue;
+            }
+            assert!(
+                card.y + card.height <= short.y + short.height,
+                "card {i} must fit inside the area at height 15: {card:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ship_y_hovers_above_a_lower_planet_when_idle() {
+        let area = Rect::new(0, 0, 120, 31);
+        let gutter = ship_gutter(area);
+        let cards = planet_layout(area, 0);
+        let core = gutter.y as f32 + gutter.height as f32 / 2.0;
+        let y = ship_y(gutter, &cards, 1.0, 1, ShipPhase::Idle, 0.0);
+        assert!(
+            (y - (cards[1].y as f32 - 1.5)).abs() < 1e-4,
+            "idle over planet 1 hovers right above its card, got {y}"
+        );
+        let y0 = ship_y(gutter, &cards, 0.0, 0, ShipPhase::Idle, 0.0);
+        assert!(
+            (y0 - core).abs() < 1e-4,
+            "planet 0 hover is the gutter core"
+        );
+    }
+
+    #[test]
+    fn ship_y_curves_between_neighbor_planets() {
+        let area = Rect::new(0, 0, 120, 31);
+        let gutter = ship_gutter(area);
+        let cards = planet_layout(area, 0);
+        let (h0, h1) = (hover(&cards, 0), hover(&cards, 1));
+        assert!(h1 > h0, "fixture premise: planet 1 sits lower");
+
+        let mid = ship_y(gutter, &cards, 0.5, 1, ShipPhase::Traveling, 0.0);
+        assert!(
+            (mid - (h0 + h1) / 2.0).abs() < 1e-4,
+            "pos 0.5 is exactly halfway, got {mid}"
+        );
+
+        let quarter = ship_y(gutter, &cards, 0.25, 1, ShipPhase::Traveling, 0.0);
+        let straight = h0 + (h1 - h0) * 0.25;
+        assert!(
+            quarter < straight,
+            "curve stays above the straight line at 0.25: {quarter} vs {straight}"
+        );
+        assert!(
+            quarter > h0,
+            "curve already left planet 0's hover row at 0.25: {quarter} vs {h0}"
+        );
+    }
+
+    #[test]
+    fn ship_y_docks_onto_a_lower_planet() {
+        let area = Rect::new(0, 0, 120, 31);
+        let gutter = ship_gutter(area);
+        let cards = planet_layout(area, 0);
+        let docked = ship_y(gutter, &cards, 1.0, 1, ShipPhase::Descending, 1.0);
+        assert!((docked - cards[1].y as f32).abs() < 1e-4, "got {docked}");
+        let start = ship_y(gutter, &cards, 1.0, 1, ShipPhase::Descending, 0.0);
+        assert!((start - hover(&cards, 1)).abs() < 1e-4, "got {start}");
+    }
+
+    #[test]
+    fn route_point_lies_between_neighbor_planets() {
+        let area = Rect::new(0, 0, 120, 31);
+        let gutter = ship_gutter(area);
+        let cards = planet_layout(area, 0);
+        let center_x = |k: usize| cards[k].x as f32 + cards[k].width as f32 / 2.0;
+        let (x_lo, x_hi) = (center_x(0).floor() as u16, center_x(1).floor() as u16);
+        let (y_lo, y_hi) = (
+            hover(&cards, 0).floor() as u16,
+            hover(&cards, 1).floor() as u16,
+        );
+        let mut found = 0;
+        for sample in 1..ROUTE_SAMPLES {
+            let Some((x, y)) = route_point(gutter, &cards, 0, sample) else {
+                continue;
+            };
+            found += 1;
+            assert!((x_lo..=x_hi).contains(&x), "sample {sample}: x {x}");
+            assert!((y_lo..=y_hi).contains(&y), "sample {sample}: y {y}");
+            for (i, card) in cards.iter().enumerate() {
+                if card.width > 0 && card.height > 0 {
+                    assert!(
+                        !card.contains(Position::new(x, y)),
+                        "sample {sample} ({x}, {y}) lies inside card {i}: {card:?}"
+                    );
+                }
+            }
+        }
+        assert!(found >= 3, "expected at least 3 route cells, got {found}");
+    }
+
+    #[test]
+    fn route_point_rejects_missing_segments() {
+        let area = Rect::new(0, 0, 120, 31);
+        let gutter = ship_gutter(area);
+        let cards = planet_layout(area, 0);
+        assert_eq!(route_point(gutter, &cards, 0, 0), None, "sample 0");
+        assert_eq!(
+            route_point(gutter, &cards, 0, ROUTE_SAMPLES),
+            None,
+            "sample == ROUTE_SAMPLES"
+        );
+        assert_eq!(
+            route_point(gutter, &cards, PLANET_COUNT - 1, 6),
+            None,
+            "last planet has no next segment"
+        );
+        assert_eq!(route_point(gutter, &[], 0, 6), None, "empty cards");
+
+        let small = Rect::new(0, 0, 50, 15);
+        let small_cards = planet_layout(small, 0);
+        let first_off = small_cards
+            .iter()
+            .position(|c| c.width == 0 || c.height == 0)
+            .expect("fixture premise: a 50x15 map has an off-window planet");
+        assert!(first_off > 0, "fixture premise: planet 0 is visible");
+        assert_eq!(
+            route_point(ship_gutter(small), &small_cards, first_off - 1, 6),
+            None,
+            "segment into an off-window planet"
+        );
     }
 
     #[test]

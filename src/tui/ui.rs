@@ -1,5 +1,6 @@
 use crate::core::Curriculum;
 use crate::core::model::{Lesson, PlanetStatus, SessionKind, SessionRecord, Tier};
+use crate::tui::ambient;
 use crate::tui::animation::{Facing, ShipPhase};
 use crate::tui::app::{App, CurrentView};
 use crate::tui::ascii::AsciiArt;
@@ -8,8 +9,8 @@ use crate::tui::components::{
     render_map_card, render_observatory,
 };
 use crate::tui::planet_layout::{
-    MapMode, MenuRow, band_viewport_start, display_index_of, info_column, map_mode, planet_layout,
-    ship_gutter, ship_x, ship_y, sprite_lane,
+    MapMode, MenuRow, PLANET_COUNT, ROUTE_SAMPLES, band_viewport_start, display_index_of,
+    info_column, map_mode, planet_layout, route_point, ship_gutter, ship_x, ship_y, sprite_lane,
 };
 use crate::tui::planets::halfblock::HalfBlockCell;
 use crate::tui::ship_sprite::{SHIP_HEIGHT, SHIP_WIDTH, plume_cells, ship_cells};
@@ -271,9 +272,10 @@ fn render_main_menu(f: &mut Frame, app: &App) {
 
     let lessons = app.available_lessons();
 
-    // Galaxy tier map: horizontal Tier1→7 band ("planet" cards), driven by
-    // aggregated lesson counters. The top ship-gutter row (Full mode only)
-    // renders the sprite via `render_ship_sprite`; the camera window pans
+    // Galaxy tier map: Tier1→7 "planet" cards left to right in a zigzag
+    // (even tiers on the top row, odd tiers on a lower row), driven by
+    // aggregated lesson counters. In Full mode `render_ship_sprite` flies
+    // the ship on a curve between neighbor planets; the camera window pans
     // so the selected planet stays visible.
     let tier_progress = Curriculum::all_tier_progress(&app.user_progress);
     let planet_rects = planet_layout(map_area, app.selected_planet_index);
@@ -346,6 +348,8 @@ fn render_main_menu(f: &mut Frame, app: &App) {
     }
 
     if is_full_mode {
+        render_route(f, map_area, &planet_rects);
+        render_ambient(f, map_area, &planet_rects, app);
         render_ship_sprite(f, map_area, &planet_rects, app);
     }
 
@@ -493,13 +497,112 @@ fn render_main_menu(f: &mut Frame, app: &App) {
     f.render_widget(footer, chunks[2]);
 }
 
+/// Draws the fixed dotted route joining each planet to the next on the
+/// galaxy map ([`MapMode::Full`] only; the caller already checked the
+/// mode). Each dot is a [`route_point`] sample of the ship's idle cruise
+/// curve, painted as a muted `·` only on blank cells inside `map_area`,
+/// so cards and other content stay untouched.
+fn render_route(f: &mut Frame, map_area: Rect, planet_rects: &[Rect]) {
+    let gutter = ship_gutter(map_area);
+    let buf = f.buffer_mut();
+    let buf_area = buf.area;
+    for from in 0..PLANET_COUNT - 1 {
+        for sample in 1..ROUTE_SAMPLES {
+            let Some((x, y)) = route_point(gutter, planet_rects, from, sample) else {
+                continue;
+            };
+            let pos = Position::new(x, y);
+            if !map_area.contains(pos) || !buf_area.contains(pos) {
+                continue;
+            }
+            if let Some(cell) = buf.cell_mut(pos)
+                && cell.symbol() == " "
+            {
+                cell.set_symbol("·")
+                    .set_style(Style::default().fg(Theme::MUTED));
+            }
+        }
+    }
+}
+
+/// Paints the decorative ambient of the galaxy map ([`MapMode::Full`] only;
+/// the caller already checked the mode): first the fixed landmarks below
+/// the visible top-row planets, then the sparse starfield. Both write only
+/// blank cells outside every visible card, so cards and route dots stay
+/// untouched; the ship is painted afterwards and may cover decoration.
+/// Reduced motion pins the star twinkle at tick 0.
+fn render_ambient(f: &mut Frame, map_area: Rect, planet_rects: &[Rect], app: &App) {
+    let tick = if app.reduced_motion {
+        0
+    } else {
+        (app.ship.total_elapsed().as_millis() / 700) as u64
+    };
+    let visible = |r: &&Rect| r.width > 0 && r.height > 0;
+    let in_card = |pos: Position| planet_rects.iter().filter(visible).any(|r| r.contains(pos));
+    let buf = f.buffer_mut();
+    let buf_area = buf.area;
+
+    for (planet, card) in planet_rects.iter().enumerate() {
+        let Some(index) = ambient::landmark_for_planet(planet) else {
+            continue;
+        };
+        let Some(rect) = ambient::landmark_rect(map_area, *card) else {
+            continue;
+        };
+        if planet_rects
+            .iter()
+            .filter(visible)
+            .any(|r| r.intersects(rect))
+        {
+            continue;
+        }
+        for (row, text) in ambient::LANDMARKS[index].rows.iter().enumerate() {
+            for (col, ch) in text.chars().enumerate() {
+                if ch == ' ' {
+                    continue;
+                }
+                let pos = Position::new(rect.x + col as u16, rect.y + row as u16);
+                if !buf_area.contains(pos) {
+                    continue;
+                }
+                if let Some(cell) = buf.cell_mut(pos)
+                    && cell.symbol() == " "
+                {
+                    cell.set_char(ch).set_style(
+                        Style::default().fg(ambient::landmark_cell_color(index, row, col)),
+                    );
+                }
+            }
+        }
+    }
+
+    for y in map_area.y..map_area.y.saturating_add(map_area.height) {
+        for x in map_area.x..map_area.x.saturating_add(map_area.width) {
+            let pos = Position::new(x, y);
+            if !buf_area.contains(pos) || in_card(pos) {
+                continue;
+            }
+            let Some(star) = ambient::star_at(x, y, tick) else {
+                continue;
+            };
+            if let Some(cell) = buf.cell_mut(pos)
+                && cell.symbol() == " "
+            {
+                cell.set_symbol(star.glyph)
+                    .set_style(Style::default().fg(star.color));
+            }
+        }
+    }
+}
+
 /// Renders the animated ship sprite on the galaxy map ([`MapMode::Full`]
-/// only; the caller already checked the mode). The ship flies along the
-/// top gutter row: [`ship_x`] lerps its center column between the
+/// only; the caller already checked the mode). The ship follows the
+/// planets' zigzag: [`ship_x`] lerps its center column between the
 /// straddled cards' centers by the fractional planet position, while
-/// [`ship_y`] holds the sprite-lane middle row and dips down onto the
-/// docked card's top row by `dock_depth` while [`ShipPhase::Descending`]
-/// (reversing while [`ShipPhase::Ascending`]). The ship is an 11x3
+/// [`ship_y`] curves (smoothstep) between the hover rows right above those
+/// two cards and dips down onto the docked card's top row by `dock_depth`
+/// while [`ShipPhase::Descending`] (reversing while
+/// [`ShipPhase::Ascending`]). The ship is an 11x3
 /// side-view sprite painted cell by cell with true-color half blocks
 /// ([`ship_cells`]), nose toward the travel direction; transparent
 /// subpixels leave the starfield or planet disc behind untouched. During
@@ -524,8 +627,8 @@ fn render_ship_sprite(f: &mut Frame, map_area: Rect, planet_rects: &[Rect], app:
 
     // D9 docked render: a docked ship renders as a fully-settled descend —
     // ship_y maps Descending + dock_depth 1.0 onto the card's top row.
-    // Passing the real (Idle) phase would park it back in the gutter,
-    // because `ship_y` short-circuits Idle to the lane core row and
+    // Passing the real (Idle) phase would park it back on the card's hover
+    // row, because `ship_y` short-circuits Idle to the cruise row and
     // `dock_depth()` itself returns 0.0 when idle.
     let (phase, dock_depth) = if app.is_docked() {
         (ShipPhase::Descending, 1.0)
@@ -537,6 +640,7 @@ fn render_ship_sprite(f: &mut Frame, map_area: Rect, planet_rects: &[Rect], app:
     let center_y = ship_y(
         gutter,
         planet_rects,
+        app.ship.position(),
         app.selected_planet_index,
         phase,
         dock_depth,
@@ -1774,14 +1878,18 @@ mod tests {
         let buffer = terminal.backend().buffer();
 
         let map = map_body_area(Rect::new(0, 0, 120, 40));
-        let lane_bottom = map.y + SHIP_GUTTER_HEIGHT;
+        let cards = planet_layout(map, 0);
+        // Bounded by the hover rows of planets 0 and 1: no higher than the
+        // map top, no lower than the row right above card 1.
+        let lane_top = cards[0].y - SHIP_GUTTER_HEIGHT;
+        let lane_bottom = cards[1].y;
         // The travelling ship is located by its exclusive cockpit color.
         let ship = ship_cells_at(buffer);
         assert!(!ship.is_empty(), "travelling ship must render its sprite");
         for &(_, y) in &ship {
             assert!(
-                y < lane_bottom,
-                "travelling ship must fly inside the top gutter row (y={y})"
+                y >= lane_top && y < lane_bottom,
+                "travelling ship must fly between the hover rows of planets 0 and 1 (y={y})"
             );
         }
         let ship_min_x = ship.iter().map(|&(x, _)| x).min().unwrap_or(0);
@@ -1818,6 +1926,33 @@ mod tests {
             assert!(
                 px > ship_max_x,
                 "travelling left, plume x {px} must be right of every ship cell (max {ship_max_x})"
+            );
+        }
+    }
+
+    #[test]
+    fn idle_ship_hovers_over_a_lower_planet() {
+        let mut app = App::new();
+        app.user_progress = UserProgress::default();
+        app.selected_planet_index = 1;
+        app.ship.snap_to(1);
+        assert!(!app.is_docked(), "fixture premise: idle, not docked");
+
+        let buffer = render_buffer(&app, 120, 40);
+        let map = map_body_area(Rect::new(0, 0, 120, 40));
+        let card = planet_layout(map, 1)[1];
+        let gutter = ship_gutter(map);
+        let rows: Vec<u16> = ship_cells_at(&buffer).iter().map(|&(_, y)| y).collect();
+        assert!(!rows.is_empty(), "idle ship must render");
+        for &y in &rows {
+            assert!(
+                (card.y - SHIP_HEIGHT..card.y).contains(&y),
+                "ship row {y} must hover right above card 1 (top {})",
+                card.y
+            );
+            assert!(
+                !(gutter.y..gutter.y + gutter.height).contains(&y),
+                "ship row {y} must not sit in the top gutter"
             );
         }
     }
@@ -2354,6 +2489,194 @@ mod tests {
             ship_cells_at(buffer).is_empty(),
             "compact mode must not paint any ship cell"
         );
+    }
+
+    #[test]
+    fn main_menu_draws_route_between_planets() {
+        let mut app = App::new();
+        app.user_progress = UserProgress::default();
+        app.selected_planet_index = 0;
+        app.ship.snap_to(0);
+
+        let buffer = render_buffer(&app, 120, 40);
+        let map = map_body_area(Rect::new(0, 0, 120, 40));
+        let cards = planet_layout(map, 0);
+        let in_card = |x: u16, y: u16| {
+            cards
+                .iter()
+                .any(|c| c.width > 0 && c.height > 0 && c.contains(Position::new(x, y)))
+        };
+
+        let mut route_cells = 0;
+        for y in map.y..map.y + map.height {
+            for x in map.x..map.x + map.width {
+                if let Some(cell) = buffer.cell(Position::new(x, y))
+                    && cell.symbol() == "·"
+                    && cell.fg == Theme::MUTED
+                    && !in_card(x, y)
+                {
+                    route_cells += 1;
+                }
+            }
+        }
+        assert!(
+            route_cells >= 3,
+            "expected at least 3 route dots outside the cards, got {route_cells}"
+        );
+
+        let gutter = ship_gutter(map);
+        for from in 0..PLANET_COUNT - 1 {
+            for sample in 1..ROUTE_SAMPLES {
+                if let Some((x, y)) = route_point(gutter, &cards, from, sample) {
+                    assert!(
+                        !in_card(x, y),
+                        "route cell ({x}, {y}) of segment {from} lies inside a card"
+                    );
+                }
+            }
+        }
+    }
+
+    /// True when `card` is an on-screen planet card (not a zero rect).
+    fn visible(card: &Rect) -> bool {
+        card.width > 0 && card.height > 0
+    }
+
+    /// Positions inside `map` whose symbol is a starfield glyph.
+    fn star_cells(buffer: &ratatui::buffer::Buffer, map: Rect) -> Vec<(u16, u16, String)> {
+        (map.y..map.y + map.height)
+            .flat_map(|y| (map.x..map.x + map.width).map(move |x| (x, y)))
+            .filter_map(|(x, y)| {
+                let symbol = buffer.cell(Position::new(x, y))?.symbol().to_string();
+                matches!(symbol.as_str(), "." | "+" | "✦").then_some((x, y, symbol))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn main_menu_paints_ambient_outside_planet_cards() {
+        let mut app = App::new();
+        app.user_progress = UserProgress::default();
+        app.selected_planet_index = 0;
+        app.ship.snap_to(0);
+
+        let buffer = render_buffer(&app, 120, 40);
+        let map = map_body_area(Rect::new(0, 0, 120, 40));
+        let cards = planet_layout(map, 0);
+
+        let stars = star_cells(&buffer, map);
+        assert!(
+            stars.len() >= 10,
+            "expected at least 10 stars in the map body, got {}",
+            stars.len()
+        );
+        for (x, y, glyph) in &stars {
+            assert!(
+                !cards
+                    .iter()
+                    .any(|c| visible(c) && c.contains(Position::new(*x, *y))),
+                "star {glyph:?} at ({x}, {y}) lies inside a planet card"
+            );
+        }
+
+        assert!(visible(&cards[2]), "fixture premise: card 2 on screen");
+        let rect = crate::tui::ambient::landmark_rect(map, cards[2])
+            .expect("room for the black hole below card 2");
+        let top = rect_symbols(&buffer, Rect::new(rect.x, rect.y, rect.width, 1));
+        assert!(
+            top.contains("▄▄▄▄▄"),
+            "black hole top row must render below card 2: {top:?}"
+        );
+    }
+
+    #[test]
+    fn ambient_keeps_cards_and_route_intact() {
+        let mut app = App::new();
+        app.user_progress = UserProgress::default();
+        app.selected_planet_index = 0;
+        app.ship.snap_to(0);
+
+        let buffer = render_buffer(&app, 120, 40);
+        let map = map_body_area(Rect::new(0, 0, 120, 40));
+        let cards = planet_layout(map, 0);
+        let gutter = ship_gutter(map);
+
+        let mut dots = 0;
+        for from in 0..PLANET_COUNT - 1 {
+            for sample in 1..ROUTE_SAMPLES {
+                if let Some((x, y)) = route_point(gutter, &cards, from, sample)
+                    && buffer
+                        .cell(Position::new(x, y))
+                        .is_some_and(|c| c.symbol() == "·")
+                {
+                    dots += 1;
+                }
+            }
+        }
+        assert!(dots >= 3, "route dots must survive the ambient, got {dots}");
+
+        let progresses = Curriculum::all_tier_progress(&app.user_progress);
+        for (i, card) in cards.iter().enumerate() {
+            if !visible(card) {
+                continue;
+            }
+            let info = rect_symbols(&buffer, info_column(*card));
+            let name = progresses[i].tier.planet_name();
+            assert!(
+                info.contains(name),
+                "card {i} info rows must still show {name:?}: {info:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn reduced_motion_freezes_the_starfield() {
+        let mut app = App::new();
+        app.user_progress = UserProgress::default();
+        app.selected_planet_index = 0;
+        app.ship.snap_to(0);
+        app.reduced_motion = true;
+        let map = map_body_area(Rect::new(0, 0, 120, 40));
+
+        let before = star_cells(&render_buffer(&app, 120, 40), map);
+        app.ship.advance(Duration::from_millis(2800));
+        let after = star_cells(&render_buffer(&app, 120, 40), map);
+
+        assert!(!before.is_empty(), "fixture premise: stars render");
+        assert_eq!(before, after, "reduced motion must freeze the starfield");
+    }
+
+    #[test]
+    fn compact_map_paints_no_ambient() {
+        let mut app = App::new();
+        app.user_progress = UserProgress::default();
+        app.selected_planet_index = 0;
+
+        let buffer = render_buffer(&app, 40, 12);
+        assert!(
+            !buffer
+                .content()
+                .iter()
+                .any(|c| c.fg == Color::Rgb(70, 82, 104)),
+            "compact mode must not paint dim stars"
+        );
+    }
+
+    #[test]
+    fn compact_map_draws_no_route() {
+        let map = map_body_area(Rect::new(0, 0, 40, 12));
+        assert_eq!(map_mode(map), MapMode::Compact, "fixture premise");
+        let cards = planet_layout(map, 0);
+        let gutter = ship_gutter(map);
+        for from in 0..PLANET_COUNT - 1 {
+            for sample in 1..ROUTE_SAMPLES {
+                assert_eq!(
+                    route_point(gutter, &cards, from, sample),
+                    None,
+                    "compact segment {from} sample {sample}"
+                );
+            }
+        }
     }
 
     #[test]
