@@ -44,12 +44,12 @@ Branch: `feat/ship-redesign` (continues on the unmerged ship sprite).
 - Paint order: after the rings and the moon.
 
 ## Tasks
-- [ ] T1 (S3-S6 state): orbit timer, `orbit_progress`, automatic opening of
+- [x] T1 (S3-S6 state, commit b317100): orbit timer, `orbit_progress`, automatic opening of
   the lesson list, key behavior during the orbit. Route: delegated writer.
-- [ ] T2 (S1, S2, S6, S7 render): `render_observatory` paints the orbiting
+- [x] T2 (S1, S2, S6, S7 render, commit e563eca): `render_observatory` paints the orbiting
   ship with occlusion; wire `orbit_progress` from `ui.rs`. Route: delegated
   writer.
-- [ ] T3 (S1-S5): pty capture of the orbit (front pass, behind, lesson list
+- [x] T3 (S1-S5): pty capture of the orbit (front pass, behind, lesson list
   reached without a key) checked by the parent on the PNGs. Route: parent.
 
 ## Log
@@ -61,6 +61,46 @@ Branch: `feat/ship-redesign` (continues on the unmerged ship sprite).
   left of the disc (start) and a red curve crossing the front of the disc below
   the equator to the right edge, curling around behind it.
 - L3 (user decision): duration = "Unos 3 segundos (recomendado)".
+- L5 (T1 done, b317100): delegated writer. `ORBIT` (3000 ms),
+  `App::orbit_elapsed`, private `enter_observatory()`, `orbit_progress()`;
+  `advance_animation` opens the lessons when the orbit ends. 8 tests (6 in
+  `app.rs`, 2 in `event.rs`). RED = compile error on the missing method ->
+  GREEN; `cargo test` 336 lib + 2 passed, clippy `-D warnings` and
+  `fmt --check` green. Slice boundary: this branch now holds the ship sprite
+  (beb721f, c1e2d8d) and the orbit (b317100 onward) as separate commits; the
+  branch is past the ~400-line slice.
+- L6 (incident, user data): during T2 the user's real
+  `~/.local/share/mecanopro/progress.json` was found emptied (1 lesson instead
+  of 100) and its sibling `piper` directory gone; the data directory had been
+  recreated at 14:17:10. Established: the test suite read and wrote the real
+  file (111 test call sites used `App::new()`), and the file's mtime matched a
+  `cargo test` run to the second. Not established: what removed the directory
+  (the project has no directory-removal code). The user closed the running
+  app and the parent restored the file from the 13:54 capture copy (sha256
+  prefix 34f41bd8d22b4739, verified equal). `piper` had no copy.
+- L7 (fix, 7049329): under test `App::new()` builds on a private
+  `tempfile::TempDir` held in a `#[cfg(test)]` field; production path
+  unchanged. `finished_session_relights_passed_tier_card_conquered` now seeds
+  its own stored progress (it only passed because the real file had the rest
+  of Tier1 passed). Verified on that commit alone with
+  `XDG_DATA_HOME=$(mktemp -d) cargo test`: 337 passed, 0 files written to the
+  default data location; clippy and fmt green. Rule for this repository until
+  merged everywhere: run `cargo test` with a throwaway `XDG_DATA_HOME`.
+- L8 (T2 done, e563eca): delegated writer. `render_observatory` takes
+  `orbit: Option<f32>` and paints the ship and plume after the moon, skipping
+  cells inside the disc on the far half; `SHIP_ORBIT = 3`, `SHIP_SQUASH =
+  0.35`; `#[allow(clippy::too_many_arguments)]` on the function (8th parameter
+  set by the design). 7 tests in `planet_sphere.rs`, 2 in `ui.rs`. Full suite
+  in the worktree: 346 lib + 2 passed, real progress checksum unchanged
+  before and after.
+- L9 (T3 done): parent. pty+pyte capture of the release binary at 120x40 on a
+  copy of the progress file (planet SIMBOLOS), PNGs viewed by the parent, in
+  `/tmp/mecanopro-ship/orbit/` (outside the repository). About 0.15 s in: ship
+  left of the disc, nose right, plume behind. About 0.75 s: ship painted over
+  the disc below the equator. About 1.5 s: ship right of the disc. About
+  2.25 s: no ship cell on screen (behind the disc); planet, rings, moon and
+  panel intact. About 3.5 s with no key pressed: the lesson list of the planet
+  is on screen. Real progress checksum unchanged by the capture.
 - L4 (exploration): `CurrentView::Observatory` (`src/tui/app.rs:49`) is entered
   by `confirm_planet` (`app.rs:406`) and by a click on the docked card
   (`src/tui/event.rs:48`); its keys are Enter -> `open_planet_lessons`
