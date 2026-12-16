@@ -86,33 +86,29 @@ fn render_observatory_view(f: &mut Frame, app: &App) {
 /// [`render_planet_lessons`].
 fn render_header(f: &mut Frame, area: Rect) {
     let header_lines = vec![
-        Line::from(Span::styled(
-            AsciiArt::LOGO_LINES[0],
-            Style::default()
-                .fg(Theme::PRIMARY)
-                .add_modifier(Modifier::BOLD),
-        )),
-        Line::from(Span::styled(
-            AsciiArt::LOGO_LINES[1],
-            Style::default()
-                .fg(Theme::SECONDARY)
-                .add_modifier(Modifier::BOLD),
-        )),
+        gradient_line(AsciiArt::LOGO_LINES[0], Theme::PRIMARY, Theme::SECONDARY),
+        gradient_line(AsciiArt::LOGO_LINES[1], Theme::PRIMARY, Theme::SECONDARY),
+        gradient_line(AsciiArt::LOGO_LINES[2], Theme::PRIMARY, Theme::SECONDARY),
         Line::from(Span::styled(
             AsciiArt::SUBTITLE,
-            Style::default()
-                .fg(Theme::NEBULA_PURPLE)
-                .add_modifier(Modifier::BOLD),
+            Style::default().fg(Theme::NEBULA_PURPLE),
         )),
         Line::from(vec![
             Span::styled(
-                "✦ REGLA DE ORO ESTELAR: ",
+                "★ REGLA DE ORO ",
                 Style::default()
                     .fg(Theme::ACCENT)
                     .add_modifier(Modifier::BOLD),
             ),
+            Span::styled("│ Precisión ", Style::default().fg(Theme::MUTED)),
             Span::styled(
-                "Precisión obligatoria ≥ 96% para desbloquear sectores de navegación estelar",
+                "≥ 96%",
+                Style::default()
+                    .fg(Theme::SUCCESS)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                " para desbloquear sectores estelares",
                 Style::default().fg(Theme::TEXT),
             ),
         ]),
@@ -126,6 +122,33 @@ fn render_header(f: &mut Frame, area: Rect) {
     f.render_widget(header, area);
 }
 
+/// Bold line whose glyphs fade column by column from `from` to `to`
+/// (synthwave neon sweep for the logo). Non-RGB colors fall back to `from`.
+fn gradient_line(text: &'static str, from: Color, to: Color) -> Line<'static> {
+    let (Color::Rgb(r0, g0, b0), Color::Rgb(r1, g1, b1)) = (from, to) else {
+        return Line::from(Span::styled(
+            text,
+            Style::default().fg(from).add_modifier(Modifier::BOLD),
+        ));
+    };
+    let last = text.chars().count().saturating_sub(1).max(1) as f32;
+    let mix = |a: u8, b: u8, t: f32| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
+    let spans: Vec<Span<'static>> = text
+        .chars()
+        .enumerate()
+        .map(|(i, ch)| {
+            let t = i as f32 / last;
+            Span::styled(
+                ch.to_string(),
+                Style::default()
+                    .fg(Color::Rgb(mix(r0, r1, t), mix(g0, g1, t), mix(b0, b1, t)))
+                    .add_modifier(Modifier::BOLD),
+            )
+        })
+        .collect();
+    Line::from(spans)
+}
+
 /// Rect of the galaxy map body (left panel of the [`CurrentView::MainMenu`]
 /// body row) for a full-window `frame`. Reproduces the exact `Layout` math
 /// [`render_main_menu`] uses to place the planet cards, so mouse
@@ -134,7 +157,7 @@ pub fn map_body_area(frame: Rect) -> Rect {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(6),
+            Constraint::Length(7),
             Constraint::Min(12),
             Constraint::Length(3),
         ])
@@ -255,7 +278,7 @@ fn render_main_menu(f: &mut Frame, app: &App) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(6), // Retro ASCII Header
+            Constraint::Length(7), // Retro ASCII Header
             Constraint::Min(12),   // Body (Sectors & Telemetry)
             Constraint::Length(3), // Retro Footer
         ])
@@ -760,7 +783,7 @@ fn render_planet_lessons(f: &mut Frame, app: &App) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(6),
+            Constraint::Length(7),
             Constraint::Min(12),
             Constraint::Length(3),
         ])
@@ -1522,8 +1545,8 @@ mod tests {
 
     #[test]
     fn mainmenu_map_body_shorter_than_thirteen_rows_falls_back_to_compact() {
-        // Full-window heights of 18–21 leave a 9–12 row map body (the
-        // 6+3 header/footer chrome reservation). Those used to reach Full
+        // Full-window heights of 19–22 leave a 9–12 row map body (the
+        // 7+3 header/footer chrome reservation). Those used to reach Full
         // mode and must now fall back to Compact with the taller lane.
         // The user-visible tell is the ship sprite: `render_ship_sprite`
         // runs in Full mode only.
@@ -1532,25 +1555,25 @@ mod tests {
         app.selected_planet_index = 0;
         app.ship.snap_to(0);
 
-        // 100×21 → map body 62×12: below the Full threshold → Compact.
-        let compact_map = map_body_area(Rect::new(0, 0, 100, 21));
+        // 100×22 → map body 62×12: below the Full threshold → Compact.
+        let compact_map = map_body_area(Rect::new(0, 0, 100, 22));
         assert_eq!(
             compact_map.height, 12,
-            "fixture premise: body height after the 6+3 chrome reservation"
+            "fixture premise: body height after the 7+3 chrome reservation"
         );
         assert_eq!(map_mode(compact_map), MapMode::Compact);
         assert!(
-            ship_cells_at(&render_buffer(&app, 100, 21)).is_empty(),
+            ship_cells_at(&render_buffer(&app, 100, 22)).is_empty(),
             "no ship lane below the 13-row Full threshold"
         );
 
-        // 100×22 → map body 62×13: one row above the threshold → Full,
+        // 100×23 → map body 62×13: one row above the threshold → Full,
         // with exactly one card band (3 gutter + 10 card rows) fitting.
-        let full_map = map_body_area(Rect::new(0, 0, 100, 22));
+        let full_map = map_body_area(Rect::new(0, 0, 100, 23));
         assert_eq!(full_map.height, 13, "fixture premise: threshold + 1");
         assert_eq!(map_mode(full_map), MapMode::Full);
         assert!(
-            !ship_cells_at(&render_buffer(&app, 100, 22)).is_empty(),
+            !ship_cells_at(&render_buffer(&app, 100, 23)).is_empty(),
             "Full mode renders the ship gutter at threshold + 1"
         );
     }
@@ -2718,7 +2741,7 @@ mod tests {
         let chunks = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
-                Constraint::Length(6),
+                Constraint::Length(7),
                 Constraint::Min(12),
                 Constraint::Length(3),
             ])
