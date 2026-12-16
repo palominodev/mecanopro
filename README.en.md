@@ -10,7 +10,8 @@
 > **Touch typing for real Spanish, right in your terminal.**
 > A distraction-free, 100% local terminal (TUI) touch-typing tutor written in Rust, built for Spanish-speaking developers and terminal users. Practice `ñ`, dead-key accents (`á é í ó ú`), diaeresis (`ü`) and inverted punctuation (`¿ ¡`). You only advance at **≥ 96% accuracy**, across 7 planetary tiers up to **150 WPM (750 CPM)**: *Hiperespacio*.
 
-<!-- TODO(promo-step-2): add demo GIF / screenshots here -->
+<p align="center"><img src="docs/media/demo.gif" alt="MecanoPro demo: the ship travels the galaxy map, lands on a planet and a Spanish sentence is typed live" width="900"></p>
+<p align="center"><sub>The app and its lessons are in Spanish.</sub></p>
 
 ## Quick install (no Rust needed)
 
@@ -92,6 +93,13 @@ Each tier is a planet on the star map. To unlock the next one you need **≥ 96%
 | 6 | Fluency & Endurance | 550 CPM · 110 WPM | Literary prose and long-text endurance |
 | 7 | Grand Master (*Hiperespacio*) | **750 CPM · 150 WPM** | Elite speed with classic literature |
 
+## Screenshots
+
+<table>
+<tr><td width="50%"><img src="docs/media/mapa.png" alt="Galaxy map with your progress per planet"><br><sub>Galaxy map with your progress per planet</sub></td><td width="50%"><img src="docs/media/observatorio.png" alt="Orbital observatory of the current planet"><br><sub>Orbital observatory of the current planet</sub></td></tr>
+<tr><td width="50%"><img src="docs/media/practica.png" alt="Practice: a mistake is flagged and you only advance once it is fixed"><br><sub>Practice: a mistake is flagged and you only advance once it is fixed</sub></td><td width="50%"><img src="docs/media/resumen.png" alt="Summary: you only pass at ≥ 96% accuracy"><br><sub>Summary: you only pass at ≥ 96% accuracy</sub></td></tr>
+</table>
+
 ## Features
 
 **Terminal UI**
@@ -170,6 +178,16 @@ src/
 - All timing uses monotonic clocks (`std::time::Instant`).
 
 To contribute: `cargo test` and `cargo clippy -- -D warnings` must pass cleanly. The full rules live in [`AGENTS.md`](AGENTS.md).
+
+### Recording the demo
+
+The GIF and screenshots in `docs/media/` come from a script. To regenerate them (requires [`vhs`](https://github.com/charmbracelet/vhs) and `ttyd`):
+
+```bash
+demo/record.sh
+```
+
+It uses demo progress in a temporary folder, so your real progress is never touched. The `MECANOPRO_DEMO_TEXT` variable replaces any lesson's text with the one you give; it exists only for recording demos.
 
 ## Roadmap
 

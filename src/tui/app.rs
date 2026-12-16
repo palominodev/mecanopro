@@ -13,6 +13,10 @@ use std::time::{Duration, Instant};
 /// re-read and no settings UI — the hot path never touches the env.
 const REDUCED_MOTION_ENV: &str = "MECANOPRO_REDUCED_MOTION";
 
+/// Demo recordings: when set, every practice session types this text
+/// instead of the lesson's own text. Read once per `App` construction.
+const DEMO_TEXT_ENV: &str = "MECANOPRO_DEMO_TEXT";
+
 /// Test-only parallelism guard for [`REDUCED_MOTION_ENV`]. The lib tests
 /// run on parallel threads and every `App::new()`/`with_repository` reads
 /// the variable, so the env-mutating reduced-motion test's construction
@@ -83,6 +87,8 @@ pub struct App {
     /// dock lands instantly) and every render call site pins its sprite
     /// frame to 0, so nothing on screen animates.
     pub reduced_motion: bool,
+    /// Practice text override from `MECANOPRO_DEMO_TEXT`, for scripted demos.
+    pub demo_text: Option<String>,
     pub last_tick: Instant,
     /// Time spent in the current observatory orbit; reset to zero each
     /// time the view becomes [`CurrentView::Observatory`].
@@ -130,6 +136,9 @@ impl App {
         let selected_planet_index = user_progress.unlocked_tier.index();
         // D10: read once, here — never in the render/event hot path.
         let reduced_motion = std::env::var(REDUCED_MOTION_ENV).as_deref() == Ok("1");
+        let demo_text = std::env::var(DEMO_TEXT_ENV)
+            .ok()
+            .filter(|text| !text.is_empty());
 
         Self {
             current_view: CurrentView::MainMenu,
@@ -145,6 +154,7 @@ impl App {
             should_quit: false,
             ship: ShipAnimation::new(selected_planet_index),
             reduced_motion,
+            demo_text,
             last_tick: Instant::now(),
             orbit_elapsed: Duration::ZERO,
             #[cfg(test)]
@@ -264,7 +274,10 @@ impl App {
             .cloned()
     }
 
-    pub fn start_practice(&mut self, lesson: Lesson) {
+    pub fn start_practice(&mut self, mut lesson: Lesson) {
+        if let Some(text) = &self.demo_text {
+            lesson.text = text.clone();
+        }
         self.current_engine = Some(TypingEngine::new(lesson));
         self.current_view = CurrentView::Practice;
     }
@@ -677,6 +690,33 @@ mod tests {
             Tier::Tier1Foundation,
             "a test-built App::new() must not see another App's saved progress"
         );
+    }
+
+    #[test]
+    fn demo_text_replaces_the_practice_text() {
+        let mut app = App::new();
+        app.demo_text = Some("Quierez mehorar tu mevanogradia¡?".to_string());
+        let lesson = app.selected_lesson().expect("a lesson must be selected");
+        let id = lesson.id.clone();
+
+        app.start_practice(lesson);
+
+        let engine = app.current_engine.as_ref().expect("practice started");
+        assert_eq!(engine.lesson.text, "Quierez mehorar tu mevanogradia¡?");
+        assert_eq!(engine.lesson.id, id, "only the text changes");
+    }
+
+    #[test]
+    fn practice_keeps_the_lesson_text_without_demo_text() {
+        let mut app = App::new();
+        assert_eq!(app.demo_text, None, "no demo text by default");
+        let lesson = app.selected_lesson().expect("a lesson must be selected");
+        let text = lesson.text.clone();
+
+        app.start_practice(lesson);
+
+        let engine = app.current_engine.as_ref().expect("practice started");
+        assert_eq!(engine.lesson.text, text);
     }
 
     #[test]
