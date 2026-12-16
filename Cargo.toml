@@ -2,8 +2,14 @@
 name = "mecanopro"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.87"
 authors = ["palominodev"]
 description = "Terminal touch typing tutor in Rust tailored for the Spanish layout"
+license = "MIT"
+repository = "https://github.com/palominodev/mecanopro"
+readme = "README.md"
+keywords = ["typing", "tui", "spanish", "terminal", "ratatui"]
+categories = ["command-line-utilities", "games"]
 
 [dependencies]
 ratatui = "0.29"

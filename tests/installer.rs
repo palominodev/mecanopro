@@ -1,6 +1,8 @@
 //! Integration tests for `install.sh`, run against a fake `cargo` stub
 //! in a temporary HOME so nothing real is installed or removed.
 
+#![cfg(unix)]
+
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
