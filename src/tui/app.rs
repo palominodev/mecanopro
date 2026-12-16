@@ -14,7 +14,8 @@ use std::time::{Duration, Instant};
 const REDUCED_MOTION_ENV: &str = "MECANOPRO_REDUCED_MOTION";
 
 /// Demo recordings: when set, every practice session types this text
-/// instead of the lesson's own text. Read once per `App` construction.
+/// instead of the lesson's own text, and no session result is saved.
+/// Read once per `App` construction.
 const DEMO_TEXT_ENV: &str = "MECANOPRO_DEMO_TEXT";
 
 /// Test-only parallelism guard for [`REDUCED_MOTION_ENV`]. The lib tests
@@ -371,7 +372,11 @@ impl App {
             };
 
             let word_observations = observations_from_text_strokes(&engine.keystrokes);
-            if let Ok(updated_progress) = self.repository.record_session_result(
+            // Demo mode types a text that is not the lesson's, so its result
+            // must never count as real progress.
+            if self.demo_text.is_some() {
+                // Nothing is saved; the summary below still shows.
+            } else if let Ok(updated_progress) = self.repository.record_session_result(
                 kind,
                 &summary,
                 metrics.elapsed.as_secs(),
@@ -709,7 +714,9 @@ mod tests {
     #[test]
     fn practice_keeps_the_lesson_text_without_demo_text() {
         let mut app = App::new();
-        assert_eq!(app.demo_text, None, "no demo text by default");
+        // App::new() reads MECANOPRO_DEMO_TEXT; pin the default explicitly so
+        // an exported variable in the developer's shell cannot leak in.
+        app.demo_text = None;
         let lesson = app.selected_lesson().expect("a lesson must be selected");
         let text = lesson.text.clone();
 
@@ -1617,6 +1624,28 @@ mod tests {
     /// Finishing a typing session derives word observations from the real
     /// engine's keystrokes and persists them: a word typed wrongly first
     /// shows `errors > 0` in `word_stats`, surviving a reload from disk.
+    #[test]
+    fn demo_text_sessions_show_the_summary_but_save_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("progress.json");
+        let mut app = App::with_repository(ProgressRepository::with_path(path.clone()));
+        app.demo_text = Some("casa luna".to_string());
+        let before = app.user_progress.clone();
+
+        let lesson = Curriculum::find_lesson("t1-l1").expect("fixture needs t1-l1");
+        app.start_practice(lesson);
+        for ch in "casa luna".chars() {
+            app.handle_key_input(ch);
+        }
+
+        assert_eq!(app.current_view, CurrentView::Summary);
+        assert!(app.last_session_metrics.is_some(), "the summary still shows");
+        assert_eq!(app.user_progress.sessions.len(), before.sessions.len());
+        assert_eq!(app.user_progress.completed_lessons, before.completed_lessons);
+        assert_eq!(app.user_progress.word_stats, before.word_stats);
+        assert!(!path.exists(), "nothing is written to the progress file");
+    }
+
     #[test]
     fn test_finish_current_session_records_word_stats_with_errors() {
         let dir = tempfile::tempdir().unwrap();

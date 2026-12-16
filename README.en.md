@@ -187,7 +187,7 @@ The GIF and screenshots in `docs/media/` come from a script. To regenerate them 
 demo/record.sh
 ```
 
-It uses demo progress in a temporary folder, so your real progress is never touched. The `MECANOPRO_DEMO_TEXT` variable replaces any lesson's text with the one you give; it exists only for recording demos.
+It uses demo progress in a temporary folder, so your real progress is never touched. The `MECANOPRO_DEMO_TEXT` variable replaces any lesson's text with the one you give and saves no result; it exists only for recording demos.
 
 ## Roadmap
 

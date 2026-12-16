@@ -186,7 +186,7 @@ Los GIF y las capturas de `docs/media/` salen de un guion. Para regenerarlos (re
 demo/record.sh
 ```
 
-Usa un progreso de demostración en una carpeta temporal, así que tu progreso real no se toca. La variable `MECANOPRO_DEMO_TEXT` reemplaza el texto de cualquier lección por el que indiques; existe solo para grabar demos.
+Usa un progreso de demostración en una carpeta temporal, así que tu progreso real no se toca. La variable `MECANOPRO_DEMO_TEXT` reemplaza el texto de cualquier lección por el que indiques y no guarda ningún resultado; existe solo para grabar demos.
 
 ## Hoja de ruta
 
