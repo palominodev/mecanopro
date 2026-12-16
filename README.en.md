@@ -5,7 +5,7 @@
 [![CI](https://github.com/palominodev/mecanopro/actions/workflows/ci.yml/badge.svg)](https://github.com/palominodev/mecanopro/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/palominodev/mecanopro)](https://github.com/palominodev/mecanopro/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Rust 1.87+](https://img.shields.io/badge/rust-1.87%2B-orange.svg)](https://www.rust-lang.org)
+[![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](https://www.rust-lang.org)
 
 > **Touch typing for real Spanish, right in your terminal.**
 > A distraction-free, 100% local terminal (TUI) touch-typing tutor written in Rust, built for Spanish-speaking developers and terminal users. Practice `ñ`, dead-key accents (`á é í ó ú`), diaeresis (`ü`) and inverted punctuation (`¿ ¡`). You only advance at **≥ 96% accuracy**, across 7 planetary tiers up to **150 WPM (750 CPM)**: *Hiperespacio*.
@@ -35,7 +35,7 @@ mecanopro
 
 ### Other ways to install
 
-These options compile the program, so you need [Rust](https://rustup.rs) 1.87 or later.
+These options compile the program, so you need [Rust](https://rustup.rs) 1.88 or later.
 
 **With Cargo, straight from GitHub:**
 
@@ -69,7 +69,7 @@ cargo run --release
 
 | | |
 | :--- | :--- |
-| **Rust** | 1.87 or later, only when compiling from source |
+| **Rust** | 1.88 or later, only when compiling from source |
 | **Terminal** | Any ANSI/UTF-8 terminal. At 103×39 or larger you get the full star map; smaller terminals switch to a compact layout automatically |
 | **Keyboard** | Spanish layout (`ñ`, dead-key accents, `¿ ¡`) |
 

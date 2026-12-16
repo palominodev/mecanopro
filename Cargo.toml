@@ -2,7 +2,7 @@
 name = "mecanopro"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.87"
+rust-version = "1.88"
 authors = ["palominodev"]
 description = "Terminal touch typing tutor in Rust tailored for the Spanish layout"
 license = "MIT"

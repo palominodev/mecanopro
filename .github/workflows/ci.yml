@@ -25,9 +25,9 @@ jobs:
       - run: cargo clippy --locked -- -D warnings
 
   msrv:
-    name: msrv (1.87.0)
+    name: msrv (1.88.0)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.87.0
+      - uses: dtolnay/rust-toolchain@1.88.0
       - run: cargo check --locked

@@ -5,7 +5,7 @@ Español | [English](README.en.md)
 [![CI](https://github.com/palominodev/mecanopro/actions/workflows/ci.yml/badge.svg)](https://github.com/palominodev/mecanopro/actions/workflows/ci.yml)
 [![Última versión](https://img.shields.io/github/v/release/palominodev/mecanopro)](https://github.com/palominodev/mecanopro/releases/latest)
 [![Licencia: MIT](https://img.shields.io/badge/licencia-MIT-blue.svg)](LICENSE)
-[![Rust 1.87+](https://img.shields.io/badge/rust-1.87%2B-orange.svg)](https://www.rust-lang.org)
+[![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](https://www.rust-lang.org)
 
 > **Mecanografía en español de verdad, directo en tu terminal.**
 > Un tutor de mecanografía para la terminal (TUI), escrito en Rust, sin distracciones y 100 % local, pensado para quienes programan y viven en la terminal en español. Practica con `ñ`, tildes con tecla muerta (`á é í ó ú`), diéresis (`ü`) y signos de apertura (`¿ ¡`). Solo avanzas con **≥ 96 % de precisión**, a lo largo de 7 niveles planetarios hasta **150 WPM (750 CPM)**: el *Hiperespacio*.
@@ -34,7 +34,7 @@ mecanopro
 
 ### Otras formas de instalar
 
-Estas opciones compilan el programa, así que necesitas [Rust](https://rustup.rs) 1.87 o superior.
+Estas opciones compilan el programa, así que necesitas [Rust](https://rustup.rs) 1.88 o superior.
 
 **Con Cargo, directo desde GitHub:**
 
@@ -68,7 +68,7 @@ cargo run --release
 
 | | |
 | :--- | :--- |
-| **Rust** | 1.87 o superior, solo si compilas desde el código fuente |
+| **Rust** | 1.88 o superior, solo si compilas desde el código fuente |
 | **Terminal** | Cualquier terminal ANSI/UTF-8. Con 103×39 o más ves el mapa estelar completo; en terminales más pequeñas se usa automáticamente un diseño compacto |
 | **Teclado** | Distribución española (`ñ`, tildes con tecla muerta, `¿ ¡`) |
 
