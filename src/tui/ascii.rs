@@ -3,14 +3,16 @@ pub struct AsciiArt;
 use crate::tui::animation::PLANET_FRAME_COUNT;
 
 impl AsciiArt {
-    /// Compact 2-line retro block font banner for MECANOPRO
-    pub const LOGO_LINES: [&'static str; 2] = [
-        "█▀▄▀█ █▀▀ █▀▀ ▄▀█ █▄ █ █▀█ █▀█ █▀█ █▀█",
-        "█ ▀ █ ██▄ █▄▄ █▀█ █ ▀█ █▄█ █▀▀ █▀▄ █▄█",
+    /// 3-row bold block-font banner for MECANOPRO (uniform row width,
+    /// every glyph display width 1).
+    pub const LOGO_LINES: [&'static str; 3] = [
+        "██▄ ▄██ ██▀▀▀ ▄█▀▀▀ ▄█▀▀█▄ ██▄  ██ ▄█▀▀█▄ ██▀▀█▄ ██▀▀█▄  ▄█▀▀█▄",
+        "██ ▀ ██ ██▀▀  ██    ██▄▄██ ██ ▀▄██ ██  ██ ██▄▄█▀ ██▄▄█▀  ██  ██",
+        "██   ██ ██▄▄▄ ▀█▄▄▄ ██  ██ ██   ██ ▀█▄▄█▀ ██     ██  ▀█▄ ▀█▄▄█▀",
     ];
 
     pub const SUBTITLE: &'static str =
-        "✦ SISTEMA DE NAVEGACIÓN TÁCTIL · MISIÓN ESPACIAL EN ESPAÑOL ✦";
+        "── ✦  SISTEMA DE NAVEGACIÓN TÁCTIL  ·  MISIÓN ESPACIAL EN ESPAÑOL  ✦ ──";
 
     /// Retro Rocket ASCII for Mission Passed
     pub const ROCKET_SUCCESS: [&'static str; 7] = [
@@ -119,6 +121,18 @@ mod tests {
                     .enumerate()
                     .map(move |(f, sprite)| (i, f, *sprite))
             })
+    }
+
+    #[test]
+    fn logo_rows_are_uniform_single_cell_width() {
+        let widths: Vec<usize> = AsciiArt::LOGO_LINES
+            .iter()
+            .map(|r| UnicodeWidthStr::width(*r))
+            .collect();
+        assert!(widths.windows(2).all(|w| w[0] == w[1]), "{widths:?}");
+        for row in AsciiArt::LOGO_LINES {
+            assert!(row.chars().all(|c| c.width() == Some(1)), "'{row}'");
+        }
     }
 
     #[test]
