@@ -48,8 +48,18 @@ pub enum CurrentView {
     Observatory,
 }
 
+/// Panel shown by the Stats view's tab bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatsTab {
+    Keyboard,
+    Evolution,
+    Table,
+}
+
 pub struct App {
     pub current_view: CurrentView,
+    /// Tab selected in [`CurrentView::Stats`]; starts on the keyboard heatmap.
+    pub stats_tab: StatsTab,
     /// D1 docked representation: `true` once a descend has landed on the
     /// selected planet (maintained by the private settle helper), `false`
     /// everywhere else. NOT derivable from `ship.is_idle()` — idle-at-target
@@ -123,6 +133,7 @@ impl App {
 
         Self {
             current_view: CurrentView::MainMenu,
+            stats_tab: StatsTab::Keyboard,
             docked: false,
             repository,
             user_progress,
@@ -258,14 +269,46 @@ impl App {
         self.current_view = CurrentView::Practice;
     }
 
-    pub fn start_adaptive_drill(&mut self) {
-        let weak_keys: Vec<char> = self
+    pub fn select_stats_tab(&mut self, tab: StatsTab) {
+        self.stats_tab = tab;
+    }
+
+    /// Keyboard → Evolution → Table → Keyboard.
+    pub fn next_stats_tab(&mut self) {
+        self.stats_tab = match self.stats_tab {
+            StatsTab::Keyboard => StatsTab::Evolution,
+            StatsTab::Evolution => StatsTab::Table,
+            StatsTab::Table => StatsTab::Keyboard,
+        };
+    }
+
+    /// Reverse of [`Self::next_stats_tab`].
+    pub fn prev_stats_tab(&mut self) {
+        self.stats_tab = match self.stats_tab {
+            StatsTab::Keyboard => StatsTab::Table,
+            StatsTab::Evolution => StatsTab::Keyboard,
+            StatsTab::Table => StatsTab::Evolution,
+        };
+    }
+
+    /// Weak keys (error rate > 4% or mean latency > 400 ms), worst error
+    /// rate first; ties ordered by char ascending.
+    pub fn weak_keys_ranked(&self) -> Vec<char> {
+        let mut weak: Vec<(char, f64)> = self
             .user_progress
             .key_stats
             .iter()
             .filter(|(_, stat)| stat.error_rate() > 4.0 || stat.avg_latency_ms() > 400.0)
-            .map(|(&c, _)| c)
+            .map(|(&c, stat)| (c, stat.error_rate()))
             .collect();
+        weak.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        weak.into_iter().map(|(c, _)| c).collect()
+    }
+
+    pub fn start_adaptive_drill(&mut self) {
+        // The drill only checks membership in this list, so the ranked
+        // order is harmless and keeps one definition of "weak key".
+        let weak_keys = self.weak_keys_ranked();
 
         let drill =
             Curriculum::generate_weak_word_drill(&self.user_progress.word_stats, &weak_keys);
@@ -1641,5 +1684,54 @@ mod tests {
 
         assert!(app.ship.is_idle());
         assert!((app.ship.position() - Tier::Tier5SpeedAndCadence.index() as f32).abs() < 1e-5);
+    }
+
+    #[test]
+    fn test_weak_keys_ranked_orders_by_error_rate_and_excludes_strong_keys() {
+        use crate::core::model::KeyStat;
+        let mut app = App::new();
+        app.user_progress = UserProgress::default();
+        let stats = &mut app.user_progress.key_stats;
+        // 11.2% error → weak.
+        stats.insert('ñ', KeyStat { attempts: 214, errors: 24, total_latency_ms: 88_168 });
+        // 5% error → weak.
+        stats.insert('a', KeyStat { attempts: 100, errors: 5, total_latency_ms: 20_000 });
+        // 1% error but 500 ms latency → weak by latency, ranked last.
+        stats.insert('z', KeyStat { attempts: 100, errors: 1, total_latency_ms: 50_000 });
+        // Exactly 4% error and 400 ms latency → not weak (strict thresholds).
+        stats.insert('b', KeyStat { attempts: 100, errors: 4, total_latency_ms: 40_000 });
+        // 1.4% error, 150 ms → not weak.
+        stats.insert('e', KeyStat { attempts: 1000, errors: 14, total_latency_ms: 150_000 });
+
+        assert_eq!(app.weak_keys_ranked(), vec!['ñ', 'a', 'z']);
+    }
+
+    #[test]
+    fn test_weak_keys_ranked_ties_break_by_char_ascending() {
+        use crate::core::model::KeyStat;
+        let mut app = App::new();
+        app.user_progress = UserProgress::default();
+        for c in ['r', 'c', 'm'] {
+            app.user_progress
+                .key_stats
+                .insert(c, KeyStat { attempts: 100, errors: 10, total_latency_ms: 10_000 });
+        }
+        assert_eq!(app.weak_keys_ranked(), vec!['c', 'm', 'r']);
+    }
+
+    #[test]
+    fn test_stats_tab_cycles_and_selects() {
+        let mut app = App::new();
+        assert_eq!(app.stats_tab, StatsTab::Keyboard);
+        app.next_stats_tab();
+        assert_eq!(app.stats_tab, StatsTab::Evolution);
+        app.next_stats_tab();
+        assert_eq!(app.stats_tab, StatsTab::Table);
+        app.next_stats_tab();
+        assert_eq!(app.stats_tab, StatsTab::Keyboard);
+        app.prev_stats_tab();
+        assert_eq!(app.stats_tab, StatsTab::Table);
+        app.select_stats_tab(StatsTab::Evolution);
+        assert_eq!(app.stats_tab, StatsTab::Evolution);
     }
 }

@@ -131,7 +131,9 @@ Cada nivel es un planeta del mapa estelar. Para desbloquear el siguiente necesit
 | Resumen | `Enter` / `s` | Siguiente lección |
 | | `r` | Repetir |
 | | `Esc` / `m` | Volver al menú |
-| Estadísticas | `d` | Repaso adaptativo |
+| Estadísticas | `1` / `2` / `3` | Pestañas: teclado, evolución, tabla |
+| | `Tab` / `Shift+Tab` | Pestaña siguiente / anterior |
+| | `d` | Repaso adaptativo |
 | Estadísticas / Historial | `Esc` / `Enter` / `q` | Volver al mapa |
 | En cualquier pantalla | `Ctrl+C` | Salir |
 
