@@ -1,4 +1,4 @@
-use crate::tui::app::{App, CurrentView};
+use crate::tui::app::{App, CurrentView, StatsTab};
 use crate::tui::planet_layout::{band_viewport_start, display_index_of, lesson_row_at, planet_at};
 use crate::tui::ui::{lesson_list_area, map_body_area};
 use crossterm::event::{
@@ -154,6 +154,11 @@ impl EventHandler {
             },
 
             CurrentView::Stats => match key.code {
+                KeyCode::Char('1') => app.select_stats_tab(StatsTab::Keyboard),
+                KeyCode::Char('2') => app.select_stats_tab(StatsTab::Evolution),
+                KeyCode::Char('3') => app.select_stats_tab(StatsTab::Table),
+                KeyCode::Tab => app.next_stats_tab(),
+                KeyCode::BackTab => app.prev_stats_tab(),
                 KeyCode::Char('d') | KeyCode::Char('D') => app.start_adaptive_drill(),
                 KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') | KeyCode::Char('Q') => {
                     app.return_to_star_map();
@@ -1175,5 +1180,45 @@ mod tests {
                 "key {evt:?} must select the tier's first lesson"
             );
         }
+    }
+
+    #[test]
+    fn test_stats_number_keys_select_tabs() {
+        use crate::tui::app::StatsTab;
+        let mut app = App::new();
+        app.current_view = CurrentView::Stats;
+        EventHandler::handle_key(&mut app, key(KeyCode::Char('2')));
+        assert_eq!(app.stats_tab, StatsTab::Evolution);
+        EventHandler::handle_key(&mut app, key(KeyCode::Char('3')));
+        assert_eq!(app.stats_tab, StatsTab::Table);
+        EventHandler::handle_key(&mut app, key(KeyCode::Char('1')));
+        assert_eq!(app.stats_tab, StatsTab::Keyboard);
+        assert_eq!(app.current_view, CurrentView::Stats);
+    }
+
+    #[test]
+    fn test_stats_tab_and_backtab_cycle_tabs() {
+        use crate::tui::app::StatsTab;
+        let mut app = App::new();
+        app.current_view = CurrentView::Stats;
+        EventHandler::handle_key(&mut app, key(KeyCode::Tab));
+        assert_eq!(app.stats_tab, StatsTab::Evolution);
+        EventHandler::handle_key(&mut app, key(KeyCode::Tab));
+        assert_eq!(app.stats_tab, StatsTab::Table);
+        EventHandler::handle_key(&mut app, key(KeyCode::Tab));
+        assert_eq!(app.stats_tab, StatsTab::Keyboard);
+        EventHandler::handle_key(&mut app, key(KeyCode::BackTab));
+        assert_eq!(app.stats_tab, StatsTab::Table);
+        assert_eq!(app.current_view, CurrentView::Stats);
+    }
+
+    #[test]
+    fn test_stats_drill_key_still_starts_drill_after_tab_change() {
+        let mut app = App::new();
+        app.user_progress = UserProgress::default();
+        app.current_view = CurrentView::Stats;
+        EventHandler::handle_key(&mut app, key(KeyCode::Char('2')));
+        EventHandler::handle_key(&mut app, key(KeyCode::Char('d')));
+        assert_eq!(app.current_view, CurrentView::Practice);
     }
 }

@@ -1,8 +1,8 @@
 use crate::core::Curriculum;
-use crate::core::model::{Lesson, PlanetStatus, SessionKind, SessionRecord, Tier};
+use crate::core::model::{KeyStat, Lesson, PlanetStatus, SessionKind, SessionRecord, Tier};
 use crate::tui::ambient;
 use crate::tui::animation::{Facing, ShipPhase};
-use crate::tui::app::{App, CurrentView};
+use crate::tui::app::{App, CurrentView, StatsTab};
 use crate::tui::ascii::AsciiArt;
 use crate::tui::components::{
     KeyboardVisualizer, StatsBar, SummaryModal, TypingArea, planet_sphere::paint_half_block,
@@ -20,8 +20,9 @@ use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Position, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Paragraph, Wrap},
+    widgets::{Paragraph, Sparkline, Tabs, Wrap},
 };
+use std::collections::HashMap;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// Maps a [`PlanetStatus`] to its galaxy-map glyph, colour, and Spanish
@@ -948,20 +949,355 @@ fn render_practice(f: &mut Frame, app: &App) {
     }
 }
 
+/// Empty-state copy shared by the summary, keyboard and evolution panels.
+const STATS_EMPTY_MESSAGE: &str =
+    "Aún no hay datos de vuelo. Completá una misión para encender la telemetría.";
+
+/// Heatmap rows of the keyboard panel (the last row is the space bar).
+const HEATMAP_ROWS: [&[char]; 4] = [
+    &['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'],
+    &['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', 'ñ'],
+    &['z', 'x', 'c', 'v', 'b', 'n', 'm', ',', '.', '-'],
+    &['á', 'é', 'í', 'ó', 'ú', 'ü'],
+];
+
+/// Number of recent sessions plotted by the evolution panel.
+const EVOLUTION_SESSIONS: usize = 12;
+
 fn render_stats(f: &mut Frame, app: &App) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(10), Constraint::Length(3)])
+        .constraints([
+            Constraint::Length(4),
+            Constraint::Length(1),
+            Constraint::Min(8),
+            Constraint::Length(3),
+            Constraint::Length(3),
+        ])
         .split(f.area());
 
+    render_stats_summary(f, app, chunks[0]);
+    render_stats_tab_bar(f, app, chunks[1]);
+    match app.stats_tab {
+        StatsTab::Keyboard => render_stats_keyboard(f, app, chunks[2]),
+        StatsTab::Evolution => render_stats_evolution(f, app, chunks[2]),
+        StatsTab::Table => render_stats_table(f, app, chunks[2]),
+    }
+    render_stats_recommendation(f, app, chunks[3]);
+    render_stats_footer(f, chunks[4]);
+}
+
+fn stats_empty_line() -> Line<'static> {
+    Line::from(Span::styled(
+        STATS_EMPTY_MESSAGE,
+        Style::default().fg(Theme::MUTED),
+    ))
+}
+
+fn pass_color(passed: bool) -> Color {
+    if passed { Theme::SUCCESS } else { Theme::ERROR }
+}
+
+fn render_stats_summary(f: &mut Frame, app: &App, area: Rect) {
+    let tier = app.user_progress.unlocked_tier;
+    let title = format!("✦ TELEMETRÍA DE VUELO · NIVEL {} ✦", tier.index() + 1);
+    let sessions = app.user_progress.sessions_recent_first();
+
+    let lines = match sessions.first() {
+        None => vec![stats_empty_line()],
+        Some(latest) => {
+            let s = &latest.summary;
+            let (min_cpm, min_acc) = (tier.min_cpm(), tier.min_accuracy());
+            let speed_ok = s.cpm >= min_cpm;
+            let acc_ok = s.accuracy >= min_acc;
+            let text = Style::default().fg(Theme::TEXT);
+            let mark = |ok: bool| if ok { "✓" } else { "✗" };
+            vec![
+                Line::from(vec![
+                    Span::styled(
+                        format!(
+                            "Velocidad {:.0} CPM   PPM {:.1}   Precisión ",
+                            s.cpm, s.raw_wpm
+                        ),
+                        text,
+                    ),
+                    Span::styled(
+                        format!("{:.1}%", s.accuracy),
+                        Style::default()
+                            .fg(pass_color(acc_ok))
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(format!("   Consistencia {:.0}%", s.consistency), text),
+                ]),
+                Line::from(vec![
+                    Span::styled("Compuerta: ", Style::default().fg(Theme::MUTED)),
+                    Span::styled(
+                        format!("{} velocidad {:.0}/{:.0}", mark(speed_ok), s.cpm, min_cpm),
+                        Style::default().fg(pass_color(speed_ok)),
+                    ),
+                    Span::styled(" · ", Style::default().fg(Theme::MUTED)),
+                    Span::styled(
+                        format!(
+                            "{} precisión {:.1}/{:.0}",
+                            mark(acc_ok),
+                            s.accuracy,
+                            min_acc
+                        ),
+                        Style::default().fg(pass_color(acc_ok)),
+                    ),
+                ]),
+            ]
+        }
+    };
+
+    let summary = Paragraph::new(lines).block(Theme::retro_block(&title, Theme::PRIMARY));
+    f.render_widget(summary, area);
+}
+
+fn render_stats_tab_bar(f: &mut Frame, app: &App, area: Rect) {
+    let selected = match app.stats_tab {
+        StatsTab::Keyboard => 0,
+        StatsTab::Evolution => 1,
+        StatsTab::Table => 2,
+    };
+    let tabs = Tabs::new(vec!["[1] Teclado", "[2] Evolución", "[3] Tabla"])
+        .select(selected)
+        .style(Style::default().fg(Theme::MUTED))
+        .highlight_style(
+            Style::default()
+                .fg(Theme::SECONDARY)
+                .add_modifier(Modifier::BOLD),
+        )
+        .divider(" ");
+    f.render_widget(tabs, area);
+}
+
+/// Colour and text of one heatmap key's error rate; `None` = no data.
+fn heatmap_level(stat: Option<&KeyStat>) -> (Color, String) {
+    match stat {
+        None => (Theme::MUTED, "·".to_string()),
+        Some(stat) => {
+            let rate = stat.error_rate();
+            let color = if rate > 7.0 {
+                Theme::ERROR
+            } else if rate > 4.0 {
+                Theme::ACCENT
+            } else if rate <= 2.0 {
+                Theme::SUCCESS
+            } else {
+                Theme::TEXT
+            };
+            (color, format!("{rate:.1}"))
+        }
+    }
+}
+
+/// Rows a boxed heatmap needs: three letter rows and the space bar, 4 lines
+/// each, plus the legend.
+const HEATMAP_BOXED_HEIGHT: u16 = 4 * 4 + 1;
+/// Inner width of one boxed key; the box is two columns wider.
+const HEATMAP_KEY_WIDTH: usize = 5;
+/// Left offset of each letter row, mimicking a physical keyboard's stagger
+/// (home row ~1/4 key, bottom row ~3/4 key).
+const HEATMAP_ROW_OFFSETS: [usize; 3] = [0, 2, 5];
+
+/// One boxed key as its four lines (top border, label, value, bottom border).
+fn heatmap_box(key: char, stat: Option<&KeyStat>, width: usize) -> [Vec<Span<'static>>; 4] {
+    let label = if key == ' ' { "ESPACIO".to_string() } else { key.to_string() };
+    let (color, value) = heatmap_level(stat);
+    let border = Style::default().fg(color);
+    let label_style = if stat.is_some() {
+        Style::default().fg(Theme::TEXT).add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(Theme::MUTED)
+    };
+    [
+        vec![Span::styled(format!("╭{}╮", "─".repeat(width)), border)],
+        vec![
+            Span::styled("│", border),
+            Span::styled(format!("{label:^width$}"), label_style),
+            Span::styled("│", border),
+        ],
+        vec![Span::styled(format!("│{value:^width$}│"), border)],
+        vec![Span::styled(format!("╰{}╯", "─".repeat(width)), border)],
+    ]
+}
+
+/// Boxed heatmap: staggered letter rows, the accented vowels as a separate
+/// 2-column group on the right, and the space bar under `c`..`m`.
+fn heatmap_boxed_lines(key_stats: &HashMap<char, KeyStat>) -> Vec<Line<'static>> {
+    let key_cols = HEATMAP_KEY_WIDTH + 2;
+    let main_width = HEATMAP_ROW_OFFSETS[2] + HEATMAP_ROWS[0].len() * key_cols;
+    let accents = HEATMAP_ROWS[3];
     let mut lines = Vec::new();
-    lines.push(Line::from(Span::styled(
-        "✦ CARTOGRAFÍA ESTELAR & MAPA DE RENDIMIENTO POR TECLA ✦",
-        Style::default()
-            .fg(Theme::PRIMARY)
-            .add_modifier(Modifier::BOLD),
-    )));
-    lines.push(Line::from(""));
+
+    for (r, row) in HEATMAP_ROWS[..3].iter().enumerate() {
+        let offset = HEATMAP_ROW_OFFSETS[r];
+        let mut parts: [Vec<Span<'static>>; 4] = Default::default();
+        for part in parts.iter_mut() {
+            part.push(Span::raw(" ".repeat(offset)));
+        }
+        for &key in row.iter() {
+            for (part, spans) in parts.iter_mut().zip(heatmap_box(key, key_stats.get(&key), HEATMAP_KEY_WIDTH)) {
+                part.extend(spans);
+            }
+        }
+        let used = offset + row.len() * key_cols;
+        for part in parts.iter_mut() {
+            part.push(Span::raw(" ".repeat(main_width - used + 3)));
+        }
+        for &key in accents.iter().skip(r * 2).take(2) {
+            for (part, spans) in parts.iter_mut().zip(heatmap_box(key, key_stats.get(&key), HEATMAP_KEY_WIDTH)) {
+                part.extend(spans);
+            }
+        }
+        lines.extend(parts.into_iter().map(Line::from));
+    }
+
+    // Space bar spans from `c` to `m` on the bottom row.
+    let space_offset = HEATMAP_ROW_OFFSETS[2] + 2 * key_cols;
+    let space_width = 5 * key_cols - 2;
+    for spans in heatmap_box(' ', key_stats.get(&' '), space_width) {
+        let mut line = vec![Span::raw(" ".repeat(space_offset))];
+        line.extend(spans);
+        lines.push(Line::from(line));
+    }
+    lines
+}
+
+/// Compact heatmap for short terminals: one line per keyboard row.
+fn heatmap_compact_lines(key_stats: &HashMap<char, KeyStat>) -> Vec<Line<'static>> {
+    let space_row: &[char] = &[' '];
+    HEATMAP_ROWS
+        .iter()
+        .copied()
+        .chain([space_row])
+        .enumerate()
+        .map(|(i, row)| {
+            let offset = HEATMAP_ROW_OFFSETS.get(i).copied().unwrap_or(0);
+            let mut spans = vec![Span::raw(" ".repeat(offset))];
+            for &key in row {
+                let label = if key == ' ' { "ESPACIO".to_string() } else { key.to_string() };
+                let (color, value) = heatmap_level(key_stats.get(&key));
+                spans.push(Span::styled(format!(" {label}"), Style::default().fg(Theme::TEXT)));
+                spans.push(Span::styled(format!("{value:>5}"), Style::default().fg(color)));
+            }
+            Line::from(spans)
+        })
+        .collect()
+}
+
+fn render_stats_keyboard(f: &mut Frame, app: &App, area: Rect) {
+    let block = Theme::retro_block("MAPA DE CALOR · % ERROR POR TECLA", Theme::SECONDARY);
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+
+    let key_stats = &app.user_progress.key_stats;
+    if key_stats.is_empty() {
+        f.render_widget(Paragraph::new(stats_empty_line()), inner);
+        return;
+    }
+
+    // Tall panels draw every key as a closed box; short terminals (80x24)
+    // fall back to one line per keyboard row.
+    let mut lines = if inner.height >= HEATMAP_BOXED_HEIGHT {
+        heatmap_boxed_lines(key_stats)
+    } else {
+        heatmap_compact_lines(key_stats)
+    };
+    lines.push(Line::from(vec![
+        Span::styled("■ ≤2%  ", Style::default().fg(Theme::SUCCESS)),
+        Span::styled("■ 2–4%  ", Style::default().fg(Theme::TEXT)),
+        Span::styled("■ 4–7%  ", Style::default().fg(Theme::ACCENT)),
+        Span::styled("■ >7%  ", Style::default().fg(Theme::ERROR)),
+        Span::styled("· sin datos", Style::default().fg(Theme::MUTED)),
+    ]));
+
+    f.render_widget(Paragraph::new(lines), inner);
+}
+
+fn render_stats_evolution(f: &mut Frame, app: &App, area: Rect) {
+    let block = Theme::retro_block("EVOLUCIÓN · ÚLTIMAS 12 SESIONES", Theme::NEBULA_PURPLE);
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+
+    let mut sessions: Vec<&SessionRecord> = app
+        .user_progress
+        .sessions_recent_first()
+        .into_iter()
+        .take(EVOLUTION_SESSIONS)
+        .collect();
+    sessions.reverse();
+
+    let (Some(first), Some(last)) = (sessions.first(), sessions.last()) else {
+        f.render_widget(Paragraph::new(stats_empty_line()), inner);
+        return;
+    };
+
+    let rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(1),
+            Constraint::Min(2),
+            Constraint::Length(1),
+            Constraint::Min(2),
+        ])
+        .split(inner);
+
+    let min_acc = app.user_progress.unlocked_tier.min_accuracy();
+    let label = Style::default().fg(Theme::TEXT);
+
+    f.render_widget(
+        Paragraph::new(Span::styled(
+            format!(
+                "Velocidad (CPM) · {:.0} → {:.0}",
+                first.summary.cpm, last.summary.cpm
+            ),
+            label,
+        )),
+        rows[0],
+    );
+    let cpm: Vec<u64> = sessions.iter().map(|s| s.summary.cpm as u64).collect();
+    f.render_widget(
+        Sparkline::default()
+            .data(&cpm)
+            .style(Style::default().fg(Theme::PRIMARY)),
+        rows[1],
+    );
+
+    let over_goal = sessions
+        .iter()
+        .filter(|s| s.summary.accuracy >= min_acc)
+        .count();
+    f.render_widget(
+        Paragraph::new(Span::styled(
+            format!(
+                "Precisión (%) · {:.1} → {:.1} · meta {:.0} · {} de {} sobre la meta",
+                first.summary.accuracy,
+                last.summary.accuracy,
+                min_acc,
+                over_goal,
+                sessions.len()
+            ),
+            label,
+        )),
+        rows[2],
+    );
+    let accuracy: Vec<u64> = sessions
+        .iter()
+        .map(|s| ((s.summary.accuracy - 80.0).max(0.0) * 10.0) as u64)
+        .collect();
+    f.render_widget(
+        Sparkline::default()
+            .data(&accuracy)
+            .max(200)
+            .style(Style::default().fg(pass_color(last.summary.accuracy >= min_acc))),
+        rows[3],
+    );
+}
+
+fn render_stats_table(f: &mut Frame, app: &App, area: Rect) {
+    let mut lines = Vec::new();
 
     let mut stats: Vec<_> = app.user_progress.key_stats.iter().collect();
     stats.sort_by_key(|b| std::cmp::Reverse(b.1.attempts));
@@ -983,7 +1319,9 @@ fn render_stats(f: &mut Frame, app: &App) {
             Style::default().fg(Theme::MUTED),
         )));
 
-        for (ch, stat) in stats.into_iter().take(14) {
+        // Borders (2) + header + separator leave the rest for rows.
+        let fitting_rows = usize::from(area.height.saturating_sub(4)).min(14);
+        for (ch, stat) in stats.into_iter().take(fitting_rows) {
             let error_color = if stat.error_rate() > 4.0 {
                 Theme::ERROR
             } else {
@@ -1028,34 +1366,101 @@ fn render_stats(f: &mut Frame, app: &App) {
             Theme::PRIMARY,
         ))
         .alignment(Alignment::Left);
-    f.render_widget(stats_widget, chunks[0]);
+    f.render_widget(stats_widget, area);
+}
 
-    let footer_spans = vec![
-        Span::styled(
-            "[D] ",
+fn render_stats_recommendation(f: &mut Frame, app: &App, area: Rect) {
+    let tier = app.user_progress.unlocked_tier;
+    let (min_cpm, min_acc) = (tier.min_cpm(), tier.min_accuracy());
+    let sessions = app.user_progress.sessions_recent_first();
+
+    let verdict = match sessions.first().map(|r| &r.summary) {
+        None => "Completá una misión para recibir una recomendación. ".to_string(),
+        Some(s) if s.accuracy < min_acc => format!(
+            "Te frena la precisión (faltan {:.1} pts). ",
+            min_acc - s.accuracy
+        ),
+        Some(s) if s.cpm < min_cpm => {
+            format!("Te frena la velocidad (faltan {:.0} CPM). ", min_cpm - s.cpm)
+        }
+        Some(_) => "Compuerta superada. ".to_string(),
+    };
+
+    let mut spans = vec![Span::styled(verdict, Style::default().fg(Theme::TEXT))];
+    let weak: Vec<String> = app
+        .weak_keys_ranked()
+        .into_iter()
+        .take(4)
+        .map(|c| {
+            if c == ' ' {
+                "ESPACIO".to_string()
+            } else {
+                c.to_string()
+            }
+        })
+        .collect();
+    if !weak.is_empty() {
+        spans.push(Span::styled("Practicá: ", Style::default().fg(Theme::TEXT)));
+        spans.push(Span::styled(
+            weak.join(", "),
             Style::default()
-                .fg(Theme::SECONDARY)
+                .fg(Theme::ACCENT)
                 .add_modifier(Modifier::BOLD),
-        ),
+        ));
+        spans.push(Span::raw("  "));
+    }
+    spans.push(Span::styled(
+        "[D] ",
+        Style::default()
+            .fg(Theme::SECONDARY)
+            .add_modifier(Modifier::BOLD),
+    ));
+    spans.push(Span::styled(
+        "Iniciar Drill: Palabras Débiles",
+        Style::default().fg(Theme::TEXT),
+    ));
+
+    let panel = Paragraph::new(Line::from(spans))
+        .block(Theme::retro_block("PRÓXIMA MANIOBRA", Theme::ACCENT));
+    f.render_widget(panel, area);
+}
+
+fn render_stats_footer(f: &mut Frame, area: Rect) {
+    let key = |label: &'static str, color: Color| {
         Span::styled(
-            "Iniciar Drill: Palabras Débiles   ",
-            Style::default().fg(Theme::TEXT),
-        ),
-        Span::styled(
-            "[ESC / ENTER / Q] ",
-            Style::default()
-                .fg(Theme::PRIMARY)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            "Volver al Comando Central",
-            Style::default().fg(Theme::TEXT),
-        ),
-    ];
-    let footer = Paragraph::new(Line::from(footer_spans))
+            label,
+            Style::default().fg(color).add_modifier(Modifier::BOLD),
+        )
+    };
+    let text = |label: &'static str| Span::styled(label, Style::default().fg(Theme::TEXT));
+
+    let full = Line::from(vec![
+        key("[1-3 / TAB] ", Theme::PRIMARY),
+        text("Cambiar vista   "),
+        key("[D] ", Theme::SECONDARY),
+        text("Drill   "),
+        key("[ESC / ENTER / Q] ", Theme::PRIMARY),
+        text("Volver al Comando Central"),
+    ]);
+    // Narrow terminals (80 columns) cannot fit the full hint line inside
+    // the borders; the compact form keeps "Volver al Comando Central".
+    let line = if full.width() + 2 <= usize::from(area.width) {
+        full
+    } else {
+        Line::from(vec![
+            key("[1-3/TAB] ", Theme::PRIMARY),
+            text("Vista  "),
+            key("[D] ", Theme::SECONDARY),
+            text("Drill  "),
+            key("[ESC/ENTER/Q] ", Theme::PRIMARY),
+            text("Volver al Comando Central"),
+        ])
+    };
+
+    let footer = Paragraph::new(line)
         .block(Theme::retro_block("ACCIONES", Theme::MUTED))
         .alignment(Alignment::Center);
-    f.render_widget(footer, chunks[1]);
+    f.render_widget(footer, area);
 }
 
 /// Renders the session-history view (`CurrentView::History`), reached from
@@ -2985,5 +3390,129 @@ mod tests {
             !rendered.contains("teclas débiles"),
             "the drill is word-based now, not key-based:\n{rendered}"
         );
+    }
+
+    /// Stats-view fixture: tier 3, one drill session at 182 CPM / 94.8%,
+    /// a weak 'ñ' (11.2% error) and a strong 'e' (1.4% error).
+    fn stats_fixture_app() -> App {
+        use crate::core::model::KeyStat;
+        let mut app = App::new();
+        app.user_progress = UserProgress::default();
+        app.user_progress.unlocked_tier = Tier::Tier3SpanishOrthography;
+        let mut record = make_session_record(SessionKind::Drill, 1_700_000_000);
+        record.summary.cpm = 182.0;
+        record.summary.accuracy = 94.8;
+        app.user_progress.sessions.push(record);
+        app.user_progress.key_stats.insert(
+            'ñ',
+            KeyStat {
+                attempts: 214,
+                errors: 24,
+                total_latency_ms: 88_168,
+            },
+        );
+        app.user_progress.key_stats.insert(
+            'e',
+            KeyStat {
+                attempts: 1000,
+                errors: 14,
+                total_latency_ms: 150_000,
+            },
+        );
+        app.current_view = CurrentView::Stats;
+        app
+    }
+
+    #[test]
+    fn test_stats_summary_shows_latest_session_and_gate() {
+        let app = stats_fixture_app();
+        let rendered = render_to_string(&app, 120, 40);
+        for expected in ["182", "94.8%", "✓ velocidad 182/175", "✗ precisión 94.8/96"] {
+            assert!(
+                rendered.contains(expected),
+                "expected {expected:?} in:\n{rendered}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_stats_recommendation_names_accuracy_and_weak_key() {
+        let app = stats_fixture_app();
+        let rendered = render_to_string(&app, 120, 40);
+        assert!(rendered.contains("Te frena la precisión"), "{rendered}");
+        assert!(rendered.contains("Practicá: ñ"), "{rendered}");
+    }
+
+    #[test]
+    fn test_stats_keyboard_tab_shows_heatmap_markers() {
+        let app = stats_fixture_app();
+        let rendered = render_to_string(&app, 120, 40);
+        assert!(rendered.contains("╭─────╮"), "keys must be closed boxes:\n{rendered}");
+        assert!(rendered.contains("│  ñ  │"), "{rendered}");
+        assert!(rendered.contains("│11.2 │"), "{rendered}");
+        assert!(rendered.contains("│ 1.4 │"), "{rendered}");
+        assert!(!rendered.contains("✗11.2"), "no ✗ glyph on keys:\n{rendered}");
+    }
+
+    #[test]
+    fn test_stats_keyboard_rows_are_staggered_like_a_real_keyboard() {
+        let app = stats_fixture_app();
+        let buffer = render_buffer(&app, 120, 40);
+        let col_of = |needle: &str| {
+            (0..40u16).find_map(|y| {
+                let row = rect_symbols(&buffer, Rect::new(0, y, 120, 1));
+                row.find(needle).map(|byte| row[..byte].chars().count())
+            })
+        };
+        let q = col_of("│  q  │").expect("q key");
+        let a = col_of("│  a  │").expect("a key");
+        let z = col_of("│  z  │").expect("z key");
+        assert_eq!(a - q, 2, "home row offset");
+        assert_eq!(z - q, 5, "bottom row offset");
+        let p = col_of("│  p  │").expect("p key");
+        let accent = col_of("│  á  │").expect("accent group");
+        assert!(accent > p, "accented vowels sit in a group to the right");
+    }
+
+    #[test]
+    fn test_stats_keyboard_compact_on_short_terminal() {
+        let app = stats_fixture_app();
+        let rendered = render_to_string(&app, 80, 24);
+        assert!(rendered.contains("11.2"), "{rendered}");
+        assert!(rendered.contains("sin datos"), "legend must fit at 80x24:\n{rendered}");
+    }
+
+    #[test]
+    fn test_stats_table_and_evolution_tabs_render_their_panels() {
+        use crate::tui::app::StatsTab;
+        let mut app = stats_fixture_app();
+        app.select_stats_tab(StatsTab::Table);
+        let rendered = render_to_string(&app, 120, 40);
+        assert!(rendered.contains("Latencia Med."), "{rendered}");
+
+        app.select_stats_tab(StatsTab::Evolution);
+        let rendered = render_to_string(&app, 120, 40);
+        assert!(rendered.contains("Velocidad (CPM)"), "{rendered}");
+    }
+
+    #[test]
+    fn test_stats_empty_progress_shows_empty_state_and_tabs() {
+        let mut app = App::new();
+        app.user_progress = UserProgress::default();
+        app.current_view = CurrentView::Stats;
+        let rendered = render_to_string(&app, 120, 40);
+        assert!(rendered.contains("Aún no hay datos de vuelo"), "{rendered}");
+        assert!(rendered.contains("[1] Teclado"), "{rendered}");
+    }
+
+    #[test]
+    fn test_stats_renders_at_80x24_with_footer() {
+        use crate::tui::app::StatsTab;
+        let mut app = stats_fixture_app();
+        for tab in [StatsTab::Keyboard, StatsTab::Evolution, StatsTab::Table] {
+            app.select_stats_tab(tab);
+            let rendered = render_to_string(&app, 80, 24);
+            assert!(rendered.contains("Volver al Comando Central"), "{rendered}");
+        }
     }
 }
