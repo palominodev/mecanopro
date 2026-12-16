@@ -10,7 +10,7 @@ Español | [English](README.en.md)
 > **Mecanografía en español de verdad, directo en tu terminal.**
 > Un tutor de mecanografía para la terminal (TUI), escrito en Rust, sin distracciones y 100 % local, pensado para quienes programan y viven en la terminal en español. Practica con `ñ`, tildes con tecla muerta (`á é í ó ú`), diéresis (`ü`) y signos de apertura (`¿ ¡`). Solo avanzas con **≥ 96 % de precisión**, a lo largo de 7 niveles planetarios hasta **150 WPM (750 CPM)**: el *Hiperespacio*.
 
-<!-- TODO(promo-step-2): add demo GIF / screenshots here -->
+<p align="center"><img src="docs/media/demo.gif" alt="Demo de MecanoPro: la nave recorre el mapa galáctico, aterriza en un planeta y se escribe una frase en español en vivo" width="900"></p>
 
 ## Instalación rápida (sin Rust)
 
@@ -92,6 +92,13 @@ Cada nivel es un planeta del mapa estelar. Para desbloquear el siguiente necesit
 | 6 | Fluidez | 550 CPM · 110 WPM | Prosa literaria y resistencia en textos largos |
 | 7 | Maestría (*Hiperespacio*) | **750 CPM · 150 WPM** | Velocidad de élite con literatura clásica |
 
+## Capturas
+
+<table>
+<tr><td width="50%"><img src="docs/media/mapa.png" alt="Mapa galáctico con tu progreso por planeta"><br><sub>Mapa galáctico con tu progreso por planeta</sub></td><td width="50%"><img src="docs/media/observatorio.png" alt="Observatorio orbital del planeta actual"><br><sub>Observatorio orbital del planeta actual</sub></td></tr>
+<tr><td width="50%"><img src="docs/media/practica.png" alt="Práctica: el error queda marcado y no avanzas hasta corregirlo"><br><sub>Práctica: el error queda marcado y no avanzas hasta corregirlo</sub></td><td width="50%"><img src="docs/media/resumen.png" alt="Resumen: solo pasas con ≥ 96 % de precisión"><br><sub>Resumen: solo pasas con ≥ 96 % de precisión</sub></td></tr>
+</table>
+
 ## Qué incluye
 
 **Interfaz de terminal**
@@ -170,6 +177,16 @@ src/
 - Todos los tiempos se miden con relojes monotónicos (`std::time::Instant`).
 
 Para contribuir: `cargo test` y `cargo clippy -- -D warnings` deben pasar sin errores. Las reglas completas están en [`AGENTS.md`](AGENTS.md).
+
+### Grabar la demo
+
+Los GIF y las capturas de `docs/media/` salen de un guion. Para regenerarlos (requiere [`vhs`](https://github.com/charmbracelet/vhs) y `ttyd`):
+
+```bash
+demo/record.sh
+```
+
+Usa un progreso de demostración en una carpeta temporal, así que tu progreso real no se toca. La variable `MECANOPRO_DEMO_TEXT` reemplaza el texto de cualquier lección por el que indiques y no guarda ningún resultado; existe solo para grabar demos.
 
 ## Hoja de ruta
 

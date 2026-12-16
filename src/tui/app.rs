@@ -13,6 +13,11 @@ use std::time::{Duration, Instant};
 /// re-read and no settings UI — the hot path never touches the env.
 const REDUCED_MOTION_ENV: &str = "MECANOPRO_REDUCED_MOTION";
 
+/// Demo recordings: when set, every practice session types this text
+/// instead of the lesson's own text, and no session result is saved.
+/// Read once per `App` construction.
+const DEMO_TEXT_ENV: &str = "MECANOPRO_DEMO_TEXT";
+
 /// Test-only parallelism guard for [`REDUCED_MOTION_ENV`]. The lib tests
 /// run on parallel threads and every `App::new()`/`with_repository` reads
 /// the variable, so the env-mutating reduced-motion test's construction
@@ -83,6 +88,8 @@ pub struct App {
     /// dock lands instantly) and every render call site pins its sprite
     /// frame to 0, so nothing on screen animates.
     pub reduced_motion: bool,
+    /// Practice text override from `MECANOPRO_DEMO_TEXT`, for scripted demos.
+    pub demo_text: Option<String>,
     pub last_tick: Instant,
     /// Time spent in the current observatory orbit; reset to zero each
     /// time the view becomes [`CurrentView::Observatory`].
@@ -130,6 +137,9 @@ impl App {
         let selected_planet_index = user_progress.unlocked_tier.index();
         // D10: read once, here — never in the render/event hot path.
         let reduced_motion = std::env::var(REDUCED_MOTION_ENV).as_deref() == Ok("1");
+        let demo_text = std::env::var(DEMO_TEXT_ENV)
+            .ok()
+            .filter(|text| !text.is_empty());
 
         Self {
             current_view: CurrentView::MainMenu,
@@ -145,6 +155,7 @@ impl App {
             should_quit: false,
             ship: ShipAnimation::new(selected_planet_index),
             reduced_motion,
+            demo_text,
             last_tick: Instant::now(),
             orbit_elapsed: Duration::ZERO,
             #[cfg(test)]
@@ -264,7 +275,10 @@ impl App {
             .cloned()
     }
 
-    pub fn start_practice(&mut self, lesson: Lesson) {
+    pub fn start_practice(&mut self, mut lesson: Lesson) {
+        if let Some(text) = &self.demo_text {
+            lesson.text = text.clone();
+        }
         self.current_engine = Some(TypingEngine::new(lesson));
         self.current_view = CurrentView::Practice;
     }
@@ -358,7 +372,11 @@ impl App {
             };
 
             let word_observations = observations_from_text_strokes(&engine.keystrokes);
-            if let Ok(updated_progress) = self.repository.record_session_result(
+            // Demo mode types a text that is not the lesson's, so its result
+            // must never count as real progress.
+            if self.demo_text.is_some() {
+                // Nothing is saved; the summary below still shows.
+            } else if let Ok(updated_progress) = self.repository.record_session_result(
                 kind,
                 &summary,
                 metrics.elapsed.as_secs(),
@@ -677,6 +695,35 @@ mod tests {
             Tier::Tier1Foundation,
             "a test-built App::new() must not see another App's saved progress"
         );
+    }
+
+    #[test]
+    fn demo_text_replaces_the_practice_text() {
+        let mut app = App::new();
+        app.demo_text = Some("Quierez mehorar tu mevanogradia¡?".to_string());
+        let lesson = app.selected_lesson().expect("a lesson must be selected");
+        let id = lesson.id.clone();
+
+        app.start_practice(lesson);
+
+        let engine = app.current_engine.as_ref().expect("practice started");
+        assert_eq!(engine.lesson.text, "Quierez mehorar tu mevanogradia¡?");
+        assert_eq!(engine.lesson.id, id, "only the text changes");
+    }
+
+    #[test]
+    fn practice_keeps_the_lesson_text_without_demo_text() {
+        let mut app = App::new();
+        // App::new() reads MECANOPRO_DEMO_TEXT; pin the default explicitly so
+        // an exported variable in the developer's shell cannot leak in.
+        app.demo_text = None;
+        let lesson = app.selected_lesson().expect("a lesson must be selected");
+        let text = lesson.text.clone();
+
+        app.start_practice(lesson);
+
+        let engine = app.current_engine.as_ref().expect("practice started");
+        assert_eq!(engine.lesson.text, text);
     }
 
     #[test]
@@ -1577,6 +1624,28 @@ mod tests {
     /// Finishing a typing session derives word observations from the real
     /// engine's keystrokes and persists them: a word typed wrongly first
     /// shows `errors > 0` in `word_stats`, surviving a reload from disk.
+    #[test]
+    fn demo_text_sessions_show_the_summary_but_save_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("progress.json");
+        let mut app = App::with_repository(ProgressRepository::with_path(path.clone()));
+        app.demo_text = Some("casa luna".to_string());
+        let before = app.user_progress.clone();
+
+        let lesson = Curriculum::find_lesson("t1-l1").expect("fixture needs t1-l1");
+        app.start_practice(lesson);
+        for ch in "casa luna".chars() {
+            app.handle_key_input(ch);
+        }
+
+        assert_eq!(app.current_view, CurrentView::Summary);
+        assert!(app.last_session_metrics.is_some(), "the summary still shows");
+        assert_eq!(app.user_progress.sessions.len(), before.sessions.len());
+        assert_eq!(app.user_progress.completed_lessons, before.completed_lessons);
+        assert_eq!(app.user_progress.word_stats, before.word_stats);
+        assert!(!path.exists(), "nothing is written to the progress file");
+    }
+
     #[test]
     fn test_finish_current_session_records_word_stats_with_errors() {
         let dir = tempfile::tempdir().unwrap();
