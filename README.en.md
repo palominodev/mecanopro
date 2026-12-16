@@ -131,7 +131,9 @@ Each tier is a planet on the star map. To unlock the next one you need **≥ 96%
 | Summary | `Enter` / `s` | Next lesson |
 | | `r` | Retry |
 | | `Esc` / `m` | Back to the menu |
-| Statistics | `d` | Adaptive drill |
+| Statistics | `1` / `2` / `3` | Tabs: keyboard, evolution, table |
+| | `Tab` / `Shift+Tab` | Next / previous tab |
+| | `d` | Adaptive drill |
 | Statistics / History | `Esc` / `Enter` / `q` | Back to the map |
 | Any screen | `Ctrl+C` | Quit |
 
